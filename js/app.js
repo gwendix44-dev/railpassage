@@ -690,7 +690,8 @@ async function drawBoard() {
   const now = Date.now();
   const sun = E.sunPosition(new Date(Math.max(now, board.from)), board.lat, board.lon);
   const kind = t => t.convoy ? 'Spéciaux' : t.mode;
-  const kinds = [...new Set(list.map(kind))].sort();
+  // le filtre OUIGO reste proposé même quand le créneau n'en contient aucun
+  const kinds = [...new Set([...list.map(kind), 'OUIGO'])].sort();
   if (!kinds.includes(only)) only = '';
   const typed = only ? list.filter(t => kind(t) === only) : list;
   const shown = typed.filter(t => halts(t, halt));
@@ -698,7 +699,7 @@ async function drawBoard() {
   const count = h => typed.filter(t => !t.convoy && halts(t, h)).length;
   out.innerHTML = `<h2>${esc(board.name)}</h2>
     <p class="hint">${new Date(board.from).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}, de ${hhmm(board.from)} à ${hhmm(board.from + board.hours * 36e5)}</p>
-    <div class="chips"><button data-kind="" class="${only ? '' : 'on'}">Tous</button>${kinds.map(k => `<button data-kind="${esc(k)}" class="${k === only ? 'on' : ''}">${esc(k)}</button>`).join('')}</div>
+    <div class="chips"><button data-kind="" class="${only ? '' : 'on'}">Tous</button>${kinds.map(k => `<button data-kind="${esc(k)}" class="${k === only ? 'on' : ''}">${esc(k)}${k === 'OUIGO' ? ` (${list.filter(t => kind(t) === k).length})` : ''}</button>`).join('')}</div>
     <div class="chips">${[['', 'Arrêt ou non'], ['thru', 'Sans arrêt'], ['stop', 'S’arrêtent']].map(([v, l]) => `<button data-halt="${v}" class="${v === halt ? 'on' : ''}">${l} (${count(v)})</button>`).join('')}</div>
     <p class="hint">Liste de ${hhmm(board.fetched)} · ${shown.length} passage(s)${board.sncfAt ? ` · retards SNCF de ${hhmm(board.sncfAt)}` : ''} · ${sun.alt > 0 ? `soleil au ${E.cardinal(sun.az)}, ${Math.round(sun.alt)}°` : 'soleil couché'}</p>` +
     (board.unsure ? `<p class="warn">Itinéraire non vérifié pour ${board.unsure} liaison(s) : des trains sans arrêt peuvent manquer ou être listés à tort. Relance la recherche.</p>` : '') +
@@ -713,7 +714,7 @@ async function drawBoard() {
       return `<div data-id="${esc(t.id || '')}" data-sheet="${esc(t.sheet || '')}" class="train ${t === next ? 'next' : ''} ${t.leave < now - 60000 ? 'gone' : ''} ${t.convoy ? 'convoy' : ''}">
         <div class="h"><b>${when}</b><small>${soon}</small></div>
         <div><b>${esc(t.name)}</b>${t.convoy ? '' : `<p class="route">${routeLines(t)}</p>`}<span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div><button class="more">Fiche complète : toutes les gares et bifs ›</button></div>`;
-    }).join('') || `<p class="empty">${list.length ? 'Aucun train avec ces filtres sur la période.' : 'Aucun train voyageurs publié sur cette période.'}</p>`);
+    }).join('') || `<p class="empty">${list.length ? only === 'OUIGO' && !typed.length ? 'Aucun OUIGO (classique ou grande vitesse) sur ce créneau. Élargis les heures.' : 'Aucun train avec ces filtres sur la période.' : 'Aucun train voyageurs publié sur cette période.'}</p>`);
 }
 
 $('#spot-go').onclick = async () => {
