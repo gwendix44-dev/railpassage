@@ -94,3 +94,40 @@ export async function legAny(a, b, fetcher = fetch) {
     return { line, len: cumulate(line).at(-1) };
   }
 }
+
+const fast = new Map();
+/**
+ * Tronçon d'un train à grande vitesse : chemin le plus rapide sur les voies (OpenRailRouting),
+ * avec la vitesse limite de chaque section. `via` impose des points de passage.
+ * Renvoie { line, len, speeds, time (ms théoriques) } ou une erreur.
+ */
+export async function fastLeg(a, b, via = [], fetcher = fetch) {
+  const key = [a, ...via, b].map(p => p.map(v => v.toFixed(4)).join(',')).join('|');
+  if (fast.has(key)) return fast.get(key);
+  const ask = async (pts, profile) => (await fetcher(`https://routing.openrailrouting.org/route?${pts.map(p => `point=${p[0].toFixed(5)},${p[1].toFixed(5)}`).join('&')}&profile=${profile}&points_encoded=false&instructions=false&details=max_speed`)).json();
+  const length = [a, ...via, b].reduce((t, p, i, l) => t + (i ? dist(l[i - 1], p) : 0), 0);
+  // détour, ou long trajet anormalement lent : le point de départ ou d'arrivée est mal accroché
+  const good = p => p && p.distance <= length * 1.35 + 3000 && !(p.distance > 80000 && p.distance / p.time * 3600 < 150);
+  let path = null, message = '';
+  const keep = json => {
+    message = json.message || message;
+    const found = json.paths?.[0];
+    if (found && (!path || found.time < path.time)) path = found;
+  };
+  // une gare mal accrochée aux voies provoque un échec ou un grand détour : on essaie juste à côté
+  const tries = [[a, b], ...NUDGE.slice(0, 4).flatMap(d => [[shift(a, d), b], [a, shift(b, d)]])];
+  for (const [p, q] of tries) {
+    // les deux profils se trompent à des endroits différents : on garde le plus rapide des deux
+    for (const profile of ['all_tracks', 'tgv_all']) keep(await ask([p, ...via, q], profile));
+    if (good(path)) break;
+  }
+  if (!path) throw new Error(message || 'Aucun itinéraire');
+  const line = path.points.coordinates.map(c => [c[1], c[0]]);
+  // vitesse limite de chaque segment du tracé (la base plafonne les LGV vers 250)
+  const speeds = Array(line.length - 1).fill(null);
+  for (const [from, to, v] of path.details?.max_speed || []) for (let i = from; i < to; i++) speeds[i] = v >= 250 ? 300 : v;
+  for (let i = 0; i < speeds.length; i++) speeds[i] ??= speeds[i - 1] ?? speeds.find(v => v) ?? 160;
+  const out = { line, len: cumulate(line).at(-1), speeds, time: path.time };
+  fast.set(key, out);
+  return out;
+}

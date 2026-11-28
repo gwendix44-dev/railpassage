@@ -1,6 +1,6 @@
 import { parsePost, findLocos } from './parser.js';
 import * as E from './engine.js';
-import { route, legAny, crossCheck } from './router.js';
+import { route, legAny, fastLeg, crossCheck } from './router.js';
 import { sncfFeed, lookup } from './sncf.js';
 import { placesAlong, onLine, simplify, KINDS } from './places.js';
 import * as B from './board.js';
@@ -499,6 +499,7 @@ $('#spot-out').onclick = async e => {
 };
 
 // ---------- détail d'un train ----------
+const routers = { fast: fastLeg, plain: legAny };
 let opened = 0;
 async function openTrain(t) {
   const el = $('#v-train'), ticket = ++opened, at = [board.lat, board.lon];
@@ -536,9 +537,9 @@ async function openTrain(t) {
     const res = await fetch(B.tripUrl(t.id));
     let j = B.journey(await res.json());
     if (ticket !== opened) return;
-    if (B.coarse(j.line)) {
+    if (B.isFast(j.mode, t.name) || B.coarse(j.line)) {
       draw(j, j.stops.map(s => ({ ...s, call: true })), 'Recherche des gares et bifurcations : reconstitution du tracé…');
-      j = await B.rebuild(j, legAny);
+      j = await B.rebuild(j, routers, t.name);
       if (ticket !== opened) return;
     }
     const calls = j.stops.map(s => ({ ...s, call: true }));
@@ -550,7 +551,11 @@ async function openTrain(t) {
     if (ticket !== opened) return;
     const rows = B.withPassing(j, pl.places);
     const count = `${j.stops.length} arrêts, ${rows.length - j.stops.length} points traversés sans arrêt.`;
-    const how = j.rebuilt ? ' La source ne publie pas le tracé de ce train : il est reconstitué par l’appli entre les arrêts.' : '';
+    const how = !j.rebuilt ? '' : !j.quick ? ' La source ne publie pas le tracé de ce train : il est reconstitué par l’appli entre les arrêts.'
+      : ' Itinéraire estimé par l’appli, avec les vitesses limites des voies. Travaux et détournements ne sont pas connus.' +
+        (j.changed.length ? ` ⚠ Entre ${j.changed.join(', ')}, un chemin nettement plus rapide que le tracé publié est retenu.` : '') +
+        (j.either.length ? ` ⚠ Entre ${j.either.join(', ')}, deux chemins sont possibles : le tracé publié est gardé.` : '') +
+        (j.unchecked.length ? ` ⚠ Calcul impossible entre ${j.unchecked.join(', ')} : le tracé publié est affiché, il peut être faux.` : '');
     if (j.gaps?.length) draw(j, rows, `Liste incomplète : tracé introuvable entre ${j.gaps.join(', ')}. ${count}`, true);
     else draw(j, rows, (pl.complete ? count : `Serveur de carte indisponible : seules les gares voyageurs sont ajoutées, sans bifurcations. ${count}`) + how, !pl.complete);
     if (!query) $('tr.spot', el)?.scrollIntoView({ block: 'center' });
@@ -606,7 +611,7 @@ async function search(name, lat, lon, quiet = false) {
     if (!res.ok) throw new Error(res.status);
     await ready;
     const segments = await res.json();
-    const unsure = await B.refine(segments, lat, lon, legAny, (i, n) => { if (!quiet) out.innerHTML = `<p>Vérification des passages sans arrêt… ${i}/${n}</p>`; });
+    const unsure = await B.refine(segments, lat, lon, routers, (i, n) => { if (!quiet) out.innerHTML = `<p>Vérification des passages sans arrêt… ${i}/${n}</p>`; });
     const trains = B.passages(segments, lat, lon).filter(t => t.leave >= +from && t.time <= +from + hours * 36e5);
     board = { name, lat, lon, from: +from, hours, trains, unsure, fetched: Date.now() };
     try { localStorage.setItem('board', JSON.stringify(board)); } catch { /* sans mémoire */ }
@@ -663,7 +668,7 @@ async function drawBoard() {
     <div class="chips"><button data-kind="" class="${only ? '' : 'on'}">Tous</button>${kinds.map(k => `<button data-kind="${esc(k)}" class="${k === only ? 'on' : ''}">${esc(k)}</button>`).join('')}</div>
     <div class="chips">${[['', 'Arrêt ou non'], ['thru', 'Sans arrêt'], ['stop', 'S’arrêtent']].map(([v, l]) => `<button data-halt="${v}" class="${v === halt ? 'on' : ''}">${l} (${count(v)})</button>`).join('')}</div>
     <p class="hint">Liste de ${hhmm(board.fetched)} · ${shown.length} passage(s)${board.sncfAt ? ` · retards SNCF de ${hhmm(board.sncfAt)}` : ''} · ${sun.alt > 0 ? `soleil au ${E.cardinal(sun.az)}, ${Math.round(sun.alt)}°` : 'soleil couché'}</p>` +
-    (board.unsure ? `<p class="warn">Tracé non vérifié pour ${board.unsure} liaison(s) : des trains sans arrêt peuvent manquer. Relance la recherche.</p>` : '') +
+    (board.unsure ? `<p class="warn">Itinéraire non vérifié pour ${board.unsure} liaison(s) : des trains sans arrêt peuvent manquer ou être listés à tort. Relance la recherche.</p>` : '') +
     (shown.map(t => {
       const min = Math.round((t.time - now) / 60000);
       const soon = min >= 0 && min < 90 ? `dans ${min} min` : t.leave < now - 60000 ? 'passé' : min < 0 && t.leave >= now ? 'en gare' : '';
