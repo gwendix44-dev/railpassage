@@ -74,3 +74,5 @@ tbody tr.gone td{opacity:.38}tbody tr.maybe td{opacity:.65}
 .train .more{grid-column:1/-1;margin:0;padding:7px;font-size:.82rem;color:var(--acc);font-weight:600}
 .train .route{margin:2px 0 4px;font-weight:700;font-size:1rem;line-height:1.35}.train .route small{font-weight:400;font-size:.75rem;color:var(--mut);margin-right:4px}
 .sugg{border:1px solid var(--ink);border-radius:8px;background:var(--card);margin:4px 0;overflow:hidden}.sugg button{margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;padding:12px 10px}.sugg small{color:var(--mut);margin-left:4px}.sugg .osm{color:var(--acc);font-size:.85rem}.sugg p{margin:8px 10px}
+.speed .lesson { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 8px 0 0; }
+.speed .lesson input { width: auto; margin: 0; }

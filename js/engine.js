@@ -122,7 +122,7 @@ export function trainModel(s) {
 // Part de la vitesse limite réellement tenue en moyenne (limitations de ligne, gares, signaux).
 export const FACTOR = 0.78;
 // vitesse réglée par l'utilisateur si elle existe, sinon part de la vitesse limite
-export const cruise = m => (m.speed || m.vmax * FACTOR) / 3.6; // m/s
+export const cruise = m => (m.speed || m.vmax * (m.factor || FACTOR)) / 3.6; // m/s
 const lostMin = (m, v) => v / (2 * m.acc) / 60; // temps perdu à démarrer ou freiner
 export const runMin = (meters, m, startStop, endStop) =>
   meters / cruise(m) / 60 + (startStop ? lostMin(m, cruise(m)) : 0) + (endStop ? lostMin(m, cruise(m)) : 0);

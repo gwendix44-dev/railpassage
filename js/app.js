@@ -1,5 +1,6 @@
 import { parsePost, findLocos } from './parser.js';
 import * as E from './engine.js';
+import { lessonOf, learned } from './learn.js';
 import { route, legAny, fastLeg, crossCheck } from './router.js';
 import { sncfFeed, lookup } from './sncf.js';
 import { placesAlong, onLine, simplify, KINDS } from './places.js';
@@ -29,6 +30,16 @@ const tx = async (mode, fn) => {
 const all = () => tx('readonly', s => s.getAll());
 const save = x => tx('readwrite', s => s.put(x));
 const remove = id => tx('readwrite', s => s.delete(id));
+
+// ---------- leçons : gardées à part, elles survivent à la suppression d'une fiche ----------
+const lessons = (() => { try { return JSON.parse(localStorage.getItem('lessons')) || {}; } catch { return {}; } })();
+function learn(s) {
+  const l = s.noLearn ? null : lessonOf(s);
+  if (l?.sections.length) lessons[s.id] = l; else delete lessons[s.id];
+  try { localStorage.setItem('lessons', JSON.stringify(lessons)); } catch { /* sans mémoire */ }
+}
+all().then(list => list.forEach(learn)).catch(() => {});
+const modelOf = s => ({ ...E.trainModel(s), ...learned(lessons, s) });
 
 let stations = [], lieux = []; // lieux : triages, bifurcations, évitements (OpenStreetMap)
 const ready = Promise.all([
@@ -227,8 +238,10 @@ formEl.addEventListener('submit', async e => {
       type: draft.type, date: draft.date || today(), sillon: draft.sillon, locos: draft.locos,
       tonnage: +draft.tonnage || null, vmax: +draft.vmax || null, speed: draft.speed || null, raw: draft.raw, points,
       line: simplify(r.line, 10), marks: r.marks, places: pl.places, complete: pl.complete, observations: [], spot: null,
+      noLearn: current?.id === draft.id && current?.noLearn,
     };
     await save(sheet);
+    learn(sheet);
     current = sheet; draft.id = sheet.id; filter = '';
     const approx = points.filter(p => p.approx).map(p => `${p.name} → ${p.found}`);
     status([approx.length ? 'Gares à vérifier : ' + approx.join(', ') + '.' : '', pl.complete ? '' : 'Serveur de carte indisponible : seules les gares voyageurs sont listées.'].join(' ').trim(), !!approx.length);
@@ -248,7 +261,7 @@ function rowsOf(s) {
   const bare = n => E.norm(n.replace(/\(.*?\)/g, ''));
   const merged = [...own, ...extra].sort((a, b) => a.m - b.m)
     .filter((x, i, l) => x.kind === 'point' || !l.slice(0, i).some(o => x.m - o.m < 600 && bare(o.name) === bare(x.name)));
-  let rows = E.schedule(merged, E.trainModel(s));
+  let rows = E.schedule(merged, modelOf(s));
   for (const o of [...s.observations].sort((a, b) => a.m - b.m)) {
     const i = rows.findIndex(r => Math.abs(r.m - o.m) < 50);
     if (i >= 0) rows = E.recalibrate(rows, i, E.toMin(o.time));
@@ -346,7 +359,7 @@ let filter = '';
 function drawSheet() {
   const el = $('#v-sheet');
   if (!current) { el.innerHTML = '<p class="empty">Aucune fiche ouverte. Ajoute un post ou choisis un convoi dans le calendrier.</p>'; return; }
-  const s = current, rows = rowsOf(s), m = E.trainModel(s);
+  const s = current, rows = rowsOf(s), m = modelOf(s), own = lessonOf(s);
   rows.speed = !!s.speed;
   el.innerHTML = `
   <header class="fiche">
@@ -361,7 +374,9 @@ function drawSheet() {
     <b>Vitesse du convoi</b>
     <div><button data-v="-5" aria-label="Moins 5 km/h">−</button><input id="speed" inputmode="numeric" value="${s.speed || ''}" placeholder="auto" aria-label="Vitesse en km/h"><span>km/h</span><button data-v="5" aria-label="Plus 5 km/h">+</button><button data-v="0" class="${s.speed ? '' : 'on'}">Auto</button></div>
     ${sections(rows).map(x => `<small${x.tight ? ' class="late"' : ''}>${esc(x.from)} → ${esc(x.to)} : ${x.kmh} km/h de moyenne imposée par les horaires${x.tight ? ' (plus que ta vitesse : horaire conservé)' : x.wait > 2 ? `, ${x.wait} min de marge` : ''}</small>`).join('')}
-    ${s.speed ? '<small>La marge est placée juste avant l’heure annoncée suivante (garage possible n’importe où).</small>' : ''}
+    ${s.speed ? '<small>La marge est placée juste avant l’heure annoncée suivante (garage possible n’importe où).</small>' : `<small>Auto : environ ${Math.round(m.vmax * m.factor)} km/h en marche, ${m.convoys ? `d’après ${m.convoys} convoi(s) semblable(s) déjà saisi(s)` : 'valeur par défaut (aucun autre convoi semblable en mémoire)'}.</small>`}
+    <label class="lesson"><input type="checkbox" id="lesson" ${s.noLearn ? '' : 'checked'}> Ce convoi sert de leçon aux suivants</label>
+    ${s.noLearn ? '' : `<small>${own.sections.length ? `Retenu : ${own.sections.length} section(s)` : 'Rien à retenir pour l’instant (il faut deux heures ou un passage observé, sur 15 km au moins)'}${own.rejected ? ` ; ${own.rejected} écartée(s), trop lente(s) ou trop rapide(s) pour être de la marche` : ''}.</small>`}
   </div>
   ${viewChips('Arrêts et points annoncés')}
   <div class="tools">
@@ -392,16 +407,17 @@ function drawSheet() {
     await save(s);
     const y = window.scrollY; drawSheet(); window.scrollTo(0, y);
   };
+  $('#lesson', el).onchange = async ev => { s.noLearn = !ev.target.checked; await save(s); learn(s); drawSheet(); };
   $('#speed', el).onchange = ev => setSpeed(parseInt(ev.target.value, 10) || 0);
   $('.speed', el).onclick = ev => {
     const v = ev.target.dataset?.v;
-    if (v != null) setSpeed(+v ? (s.speed || Math.round(m.vmax * E.FACTOR / 5) * 5) + +v : 0);
+    if (v != null) setSpeed(+v ? (s.speed || Math.round(m.vmax * m.factor / 5) * 5) + +v : 0);
   };
   $('#edit', el).onclick = () => {
     draft = { ...blank(), ...s, tonnage: s.tonnage || '', vmax: s.vmax || '', points: s.points.map(p => ({ ...p })) };
     drawForm(); show('add');
   };
-  $('#reset', el)?.addEventListener('click', async () => { s.observations = []; await save(s); drawSheet(); });
+  $('#reset', el)?.addEventListener('click', async () => { s.observations = []; await save(s); learn(s); drawSheet(); });
   $('tbody', el).onclick = ev => { const tr = ev.target.closest('tr'); if (tr) openRow(rows[+tr.dataset.i]); };
 }
 
@@ -426,11 +442,11 @@ function openRow(r, note = '') {
     if (!time) return;
     s.observations = s.observations.filter(o => o.m < r.m - 50);
     s.observations.push({ m: r.m, name: r.name, time, planned: E.fmt(r.eta) });
-    await save(s); dlg.close(); drawSheet();
+    await save(s); learn(s); dlg.close(); drawSheet();
   });
   $('#star', dlg)?.addEventListener('click', async () => {
     s.spot = s.spot != null && Math.abs(r.m - s.spot) < 50 ? null : r.m;
-    await save(s); dlg.close(); drawSheet();
+    await save(s); learn(s); dlg.close(); drawSheet();
   });
   dlg.showModal();
 }
@@ -511,7 +527,7 @@ async function drawCalendar() {
     if (t.dataset.m) { month = new Date(y, mo + +t.dataset.m, 1); picked = null; }
     else if (t.dataset.d) picked = picked === t.dataset.d ? null : t.dataset.d;
     else if (t.dataset.del) {
-      if (!confirm('Supprimer ce convoi ?')) return;
+      if (!confirm('Supprimer ce convoi ? La leçon qu’il a donnée reste en mémoire.')) return;
       await remove(t.dataset.del);
       if (current?.id === t.dataset.del) current = null;
     } else { current = sheets.find(s => s.id === t.dataset.id); filter = ''; return show('sheet'); }
