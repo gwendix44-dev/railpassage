@@ -55,13 +55,14 @@ const status = (msg, bad = false) => { const s = $('#status'); s.textContent = m
 const blankPoint = () => ({ name: '', arr: '', dep: '', stop: '' });
 const blank = () => ({ title: '', type: 'autre', date: today(), sillon: '', locos: [], tonnage: '', vmax: '', raw: '', points: [blankPoint(), blankPoint()] });
 
-$('#read').onclick = () => {
+$('#read').onclick = async () => {
   const text = $('#post').value.trim();
   if (!text) return status('Colle d’abord le texte du post.', true);
-  const p = parsePost(text);
+  await ready.catch(() => {});
+  const p = parsePost(text, new Date(), name => !!E.findStations(stations, name)[0]?.exact);
   draft = { ...blank(), ...p, tonnage: p.tonnage || '', vmax: p.vmax || '', raw: text,
     points: p.points.length ? p.points.map(x => ({ ...blankPoint(), name: x.name, arr: x.arr || '', dep: x.dep || '' })) : blank().points };
-  status(p.points.length ? `${p.points.length} points lus. Vérifie avant de calculer.` : 'Aucun horaire reconnu : saisis les gares à la main.', !p.points.length);
+  status(p.points.length > 1 ? `${p.points.length} points lus. Vérifie avant de calculer.` : p.points.length ? 'Un seul point reconnu : complète les autres à la main.' : 'Aucun horaire reconnu : saisis les gares à la main.', p.points.length < 2);
   drawForm(p.dateGuessed);
 };
 $('#simulate').onclick = () => { draft = blank(); status(''); drawForm(); };
