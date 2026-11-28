@@ -9,7 +9,7 @@ async function ask(a, b, fetcher) {
   if (cache.has(url)) return cache.get(url);
   let text = await (await fetcher(url)).text();
   // serveur public surchargé : il abandonne le calcul, on redemande
-  for (let n = 1; n <= 2 && /watchdog|operation killed/i.test(text); n++) {
+  for (let n = 1; n <= 1 && /watchdog|operation killed/i.test(text); n++) {
     await new Promise(r => setTimeout(r, 1500 * n));
     text = await (await fetcher(url)).text();
   }
@@ -50,15 +50,17 @@ export async function leg(a, b, fetcher = fetch) {
 export async function route(points, onStep, fetcher = fetch) {
   let line = [];
   const marks = [0];
-  let total = 0;
+  let total = 0, backup = false;
   for (let i = 1; i < points.length; i++) {
     onStep?.(i, points.length - 1);
-    const r = await leg(points[i - 1], points[i], fetcher);
+    // calculateur principal en panne ou trop lent : le second prend le relais pour ce tronçon
+    const r = await legAny(points[i - 1], points[i], fetcher);
+    backup ||= !!r.backup;
     line = line.concat(line.length ? r.line.slice(1) : r.line);
     total += r.len;
     marks.push(total);
   }
-  return { line, marks };
+  return { line, marks, backup };
 }
 
 /** Recoupe un tracé avec un second calculateur (OpenRailRouting). Les deux lisent OpenStreetMap. */
@@ -89,9 +91,9 @@ export async function legAny(a, b, fetcher = fetch) {
   } catch (e) {
     const res = await fetcher(`https://routing.openrailrouting.org/route?point=${a[0].toFixed(5)},${a[1].toFixed(5)}&point=${b[0].toFixed(5)},${b[1].toFixed(5)}&profile=non_tgv&points_encoded=false&instructions=false`);
     const path = (await res.json()).paths?.[0];
-    if (!path) throw e;
+    if (!path) throw new Error('Service de tracé indisponible pour le moment. Réessaie dans une minute.');
     const line = path.points.coordinates.map(c => [c[1], c[0]]);
-    return { line, len: cumulate(line).at(-1) };
+    return { line, len: cumulate(line).at(-1), backup: true };
   }
 }
 

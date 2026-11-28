@@ -203,13 +203,15 @@ async function geocode(p) {
   if (p.lat != null) return p;
   const co = p.name.match(/^\s*(-?\d+\.\d+)\s*[,; ]\s*(-?\d+\.\d+)\s*$/);
   if (co) return { ...p, lat: +co[1], lon: +co[2] };
-  const hit = E.findStations(stations, p.name)[0];
-  const place = findPlaces(p.name, 1)[0];
-  if (!hit?.exact && place && tokens(p.name).every(w => place.all.includes(w)) && place.own.every(x => tokens(p.name).includes(x))) return { ...p, lat: place.lat, lon: place.lon, found: place.name };
+  // abréviations des fiches (BV = bâtiment voyageurs, FP…) : à ôter pour reconnaître la gare
+  const name = p.name.replace(/\s+(BV|FP|PN)\s*$/i, '');
+  const hit = E.findStations(stations, name)[0];
+  const place = findPlaces(name, 1)[0];
+  if (!hit?.exact && place && tokens(name).every(w => place.all.includes(w)) && place.own.every(x => tokens(name).includes(x))) return { ...p, lat: place.lat, lon: place.lon, found: place.name };
   if (hit?.exact) return { ...p, lat: hit.lat, lon: hit.lon, found: hit.name };
   // lieu non voyageur (triage, évitement) : recherche OpenStreetMap
   try {
-    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=fr,de,it,ch,es,be,lu,nl,at&q=' + encodeURIComponent(p.name));
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=fr,de,it,ch,es,be,lu,nl,at&q=' + encodeURIComponent(name));
     const j = (await r.json()).find(x => x.class === 'railway');
     if (j) return { ...p, lat: +j.lat, lon: +j.lon, found: j.display_name.split(',')[0] };
   } catch { /* hors connexion ou service indisponible */ }
@@ -231,7 +233,8 @@ formEl.addEventListener('submit', async e => {
     const r = await route(points.map(p => [p.lat, p.lon]), (i, n) => status(`Tracé de l’itinéraire ${i}/${n}…`));
     const pl = await placesAlong(r.line, stations, (i, n) => status(`Gares et bifurcations ${i}/${n}…`));
     status('Recoupement de l’itinéraire…');
-    const check = await crossCheck(points.map(p => [p.lat, p.lon]), r.line).catch(() => null);
+    // tracé de secours : le comparer au calculateur qui l'a produit ne prouverait rien
+    const check = r.backup ? null : await crossCheck(points.map(p => [p.lat, p.lon]), r.line).catch(() => null);
     const sheet = {
       check,
       id: draft.id || Date.now().toString(36), title: draft.title || `${points[0].name} → ${points.at(-1).name}`,
