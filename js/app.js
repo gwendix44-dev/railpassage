@@ -607,10 +607,9 @@ async function search(name, lat, lon, quiet = false) {
   const out = $('#spot-out');
   if (!quiet) out.innerHTML = '<p>Recherche des trains…</p>';
   try {
-    const res = await fetch(B.url(lat, lon, new Date(+from - 5 * 60000), hours + 1 / 12));
-    if (!res.ok) throw new Error(res.status);
+    const segments = await B.fetchSegments(lat, lon, new Date(+from - 5 * 60000), hours + 1 / 12, fetch,
+      (i, n) => { if (!quiet) out.innerHTML = `<p>Recherche des trains… ${i}/${n}</p>`; });
     await ready;
-    const segments = await res.json();
     const unsure = await B.refine(segments, lat, lon, routers, (i, n) => { if (!quiet) out.innerHTML = `<p>Vérification des passages sans arrêt… ${i}/${n}</p>`; });
     const trains = B.passages(segments, lat, lon).filter(t => t.leave >= +from && t.time <= +from + hours * 36e5);
     board = { name, lat, lon, from: +from, hours, trains, unsure, fetched: Date.now() };

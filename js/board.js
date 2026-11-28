@@ -139,6 +139,30 @@ export function url(lat, lon, from, hours) {
     `&startTime=${iso(from)}&endTime=${iso(new Date(+from + hours * 36e5))}`;
 }
 
+/**
+ * Segments circulant près du point pendant la période. La source refuse les demandes trop grosses
+ * (grandes gares) : on interroge heure par heure, et on recoupe en deux si c'est encore trop.
+ */
+export async function fetchSegments(lat, lon, from, hours, fetcher = fetch, onStep) {
+  const all = new Map();
+  const get = async (start, h) => {
+    const res = await fetcher(url(lat, lon, start, h));
+    const json = await res.json().catch(() => null);
+    if (Array.isArray(json)) {
+      for (const s of json) all.set(`${s.trips?.[0]?.tripId}|${s.departure}|${s.from?.name}`, s);
+    } else if (/too many/i.test(json?.error || '') && h > 0.2) {
+      await get(start, h / 2);
+      await get(new Date(+start + h * 18e5), h / 2);
+    } else throw new Error(json?.error || res.status);
+  };
+  const n = Math.max(1, Math.ceil(hours - 0.1));
+  for (let i = 0; i < n; i++) {
+    if (n > 1) onStep?.(i + 1, n);
+    await get(new Date(+from + i * 36e5), Math.min(1, hours - i));
+  }
+  return [...all.values()];
+}
+
 /** Numéro commercial : « TGV INOUI 8802 » ou, pour les TER, tiré de l'identifiant. */
 function label(trip, mode) {
   const num = (trip.tripId.match(/OCESN(\d{4,6})/) || trip.tripId.match(/::SN(\d{3,6})/) || [])[1];
