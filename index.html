@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1b2a41">
+<title>RailPassage</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<p id="status" hidden role="status"></p>
+<main>
+  <section class="view" id="v-add">
+    <h1>Trains spéciaux</h1>
+    <p class="hint">Colle un post Facebook ou saisis la marche à la main.</p>
+    <textarea id="post" rows="8" placeholder="Colle ici le post Facebook"></textarea>
+    <button id="read" class="primary">Lire le post</button>
+    <div class="two">
+      <label class="file">Importer une capture<input type="file" id="shot" accept="image/*" hidden></label>
+      <button id="simulate">Simulateur d’horaire</button>
+    </div>
+    <form id="form" hidden novalidate></form>
+    <datalist id="st-list"></datalist>
+  </section>
+  <section class="view" id="v-sheet" hidden></section>
+  <section class="view" id="v-map" hidden>
+    <div id="map"></div>
+    <button id="me" class="primary">À quelle heure passe-t-il là où je suis ?</button>
+    <p class="hint">Tu peux aussi toucher la voie sur la carte.</p>
+  </section>
+  <section class="view" id="v-cal" hidden></section>
+  <section class="view" id="v-train" hidden></section>
+  <section class="view" id="v-spot" hidden>
+    <h1>Trains en gare</h1>
+    <input id="spot-name" placeholder="Gare (ex. La Possonnière)" list="st-list" autocomplete="off">
+    <div class="when"><label>Date<input type="date" id="spot-date"></label>
+    <label>De<input type="time" id="spot-from"></label>
+    <label>À<input type="time" id="spot-to"></label></div>
+    <div class="two"><button id="spot-go" class="primary">Voir les trains</button><button id="spot-here">Là où je suis</button></div>
+    <div id="spot-out"></div>
+    <p class="hint">Retards SNCF : data.gouv.fr (ODbL). Horaires voyageurs publiés, via <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous et ses sources</a> · © OpenStreetMap. Fret, machines seules et convois spéciaux n’y figurent pas. Pas de notification : garde l’écran ouvert.</p>
+  </section>
+</main>
+<dialog id="row"></dialog>
+<nav>
+  <button data-view="spot">En gare</button>
+  <button data-view="add">Spéciaux</button>
+  <button data-view="sheet">Fiche</button>
+  <button data-view="map">Carte</button>
+  <button data-view="cal">Calendrier</button>
+</nav>
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
