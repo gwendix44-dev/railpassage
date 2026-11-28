@@ -48,7 +48,7 @@ function show(view) {
   if (view === 'spot') openSpot();
   window.scrollTo(0, 0);
 }
-document.querySelector('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.view); });
+document.querySelector('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { status(''); show(b.dataset.view); } });
 const status = (msg, bad = false) => { const s = $('#status'); s.textContent = msg; s.className = bad ? 'bad' : ''; s.hidden = !msg; };
 
 // ---------- saisie : post, capture, simulateur ----------
