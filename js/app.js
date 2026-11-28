@@ -331,7 +331,17 @@ function sections(rows) {
     return { from: a.name, to: b.name, kmh: span > 0 ? Math.round((b.m - a.m) / 1000 / (span / 60)) : null, wait: b.slack || 0, tight: !!b.tight && rows.speed };
   }).filter(x => x.kmh != null);
 }
-let onlyMain = false;
+let onlyStops = false; // fiche repliée sur les arrêts, ou déployée avec tous les passages
+const viewChips = stopsLabel => `<div class="chips view-mode"><button data-mode="" class="${onlyStops ? '' : 'on'}">Tous les passages</button><button data-mode="stops" class="${onlyStops ? 'on' : ''}">${stopsLabel}</button></div>`;
+function bindChips(el, query) {
+  $('.view-mode', el).onclick = e => {
+    const b = e.target.closest('[data-mode]');
+    if (!b) return;
+    onlyStops = b.dataset.mode === 'stops';
+    for (const x of el.querySelectorAll('[data-mode]')) x.classList.toggle('on', x === b);
+    applySearch(el, query(), onlyStops);
+  };
+}
 let filter = '';
 function drawSheet() {
   const el = $('#v-sheet');
@@ -353,15 +363,15 @@ function drawSheet() {
     ${sections(rows).map(x => `<small${x.tight ? ' class="late"' : ''}>${esc(x.from)} → ${esc(x.to)} : ${x.kmh} km/h de moyenne imposée par les horaires${x.tight ? ' (plus que ta vitesse : horaire conservé)' : x.wait > 2 ? `, ${x.wait} min de marge` : ''}</small>`).join('')}
     ${s.speed ? '<small>La marge est placée juste avant l’heure annoncée suivante (garage possible n’importe où).</small>' : ''}
   </div>
+  ${viewChips('Arrêts et points annoncés')}
   <div class="tools">
     ${searchBar(filter)}
-    <button id="main" class="${onlyMain ? 'on' : ''}">Principales</button>
   </div>
   <p class="hint">Gares dépassées en transparence ; à moitié si le train a peut-être encore à passer.</p>
   <table>
     <thead><tr><th>Point</th><th></th><th>Probable</th><th>Au plus tôt – tard</th></tr></thead>
     <tbody>${rows.map((r, i) => {
-    const key = r.kind === 'point' || r.kind === 'junction' || r.kind === 'yard';
+    const key = r.kind === 'point' || r.stop > 0 || (r.a != null && r.d != null && r.d > r.a) || i === 0 || i === rows.length - 1;
     const stop = (r.a != null && r.d != null && r.d > r.a) || r.stop > 0;
     const time = stop ? `${E.fmt(r.eta)}<br>${E.fmt(r.etd)}` : E.fmt(r.eta);
     const win = r.known && !s.observations.length ? 'annoncé' : r.seen ? 'observé' : r.eta == null ? '' : `${E.fmt(r.early)} – ${E.fmt(r.late)}`;
@@ -374,9 +384,9 @@ function drawSheet() {
   <button id="edit">Modifier les informations</button>
   <p class="hint">Données © contributeurs OpenStreetMap · tracé BRouter. Heures en heure d’Europe centrale.</p>`;
 
-  $('#find', el).oninput = ev => { filter = ev.target.value; applySearch(el, filter, onlyMain); };
-  $('#main', el).onclick = ev => { onlyMain = !onlyMain; ev.target.classList.toggle('on', onlyMain); applySearch(el, filter, onlyMain); };
-  applySearch(el, filter, onlyMain);
+  $('#find', el).oninput = ev => { filter = ev.target.value; applySearch(el, filter, onlyStops); };
+  bindChips(el, () => filter);
+  applySearch(el, filter, onlyStops);
   const setSpeed = async v => {
     s.speed = v ? Math.max(20, Math.min(200, v)) : null;
     await save(s);
@@ -568,10 +578,11 @@ async function openTrain(t) {
       <p>${esc(j.stops[0].name)} → ${esc(j.stops.at(-1).name)}<br><span class="hint">${esc(j.agency || '')} · ${j.cancelled ? '<b class="late">supprimé</b>' : j.realTime ? 'temps réel' : 'horaire prévu'}</span></p>
       <p class="hint progress">${note}</p>
       ${partial ? '<button id="retry">Réessayer pour compléter la fiche</button>' : ''}
+      ${viewChips('Arrêts seulement')}
       ${searchBar(query)}
       <table><thead><tr><th>Point</th><th>Arrivée</th><th>Départ</th><th>Voie</th></tr></thead><tbody>${rows.map(r => {
         const cls = [r.call ? 'key' : 'via', E.dist([here.lat, here.lon], at) < 3000 && r === here ? 'spot' : '', left(r) && left(r) < Date.now() ? 'gone' : ''].join(' ');
-        const tr = `<tr class="${cls}" data-name="${esc(r.name)}" data-t="${left(r)}">`;
+        const tr = `<tr class="${cls}" data-name="${esc(r.name)}" data-main="${r.call ? 1 : ''}" data-t="${left(r)}">`;
         if (!r.call) return `${tr}<td>${esc(r.name)} <span class="k">${KINDS[r.kind] || ''}</span></td><td></td><td>≈ ${hhmm(r.pass)}</td><td></td></tr>`;
         return `${tr}<td>${r.cancelled ? '<s>' + esc(r.name) + '</s>' : esc(r.name)}</td><td>${r.arr && r !== rows[0] ? hhmm(r.arr) + delay(r.arr, r.sArr) : ''}</td><td>${r.dep && r !== rows.at(-1) ? hhmm(r.dep) + delay(r.dep, r.sDep) : ''}</td><td>${esc(r.track)}</td></tr>`;
       }).join('')}</tbody></table>
@@ -579,8 +590,9 @@ async function openTrain(t) {
     $('#back', el).onclick = back;
     $('#retry', el)?.addEventListener('click', () => openTrain(t));
     const find = $('#find', el);
-    find.oninput = () => { query = find.value; applySearch(el, query); };
-    applySearch(el, query);
+    find.oninput = () => { query = find.value; applySearch(el, query, onlyStops); };
+    bindChips(el, () => query);
+    applySearch(el, query, onlyStops);
     if (typing) { find.focus(); find.setSelectionRange(query.length, query.length); }
   };
   try {
