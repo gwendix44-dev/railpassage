@@ -72,3 +72,4 @@ tr.via td{color:var(--mut);font-size:.82rem}#v-train td .late{margin-left:4px;fo
 #v-train>.find{position:sticky;top:0;z-index:500;background:var(--bg);padding:6px 0}
 tbody tr.gone td{opacity:.38}tbody tr.maybe td{opacity:.65}
 .train .more{grid-column:1/-1;margin:0;padding:7px;font-size:.82rem;color:var(--acc);font-weight:600}
+.train .route{margin:2px 0 4px;font-weight:700;font-size:1rem;line-height:1.35}.train .route small{font-weight:400;font-size:.75rem;color:var(--mut);margin-right:4px}

@@ -619,8 +619,42 @@ async function search(name, lat, lon, quiet = false) {
     if (!board || board.name !== name) { out.innerHTML = '<p class="warn">Horaires indisponibles. Vérifie ta connexion et réessaie.</p>'; return; }
     if (!quiet) status('Hors connexion : dernière liste enregistrée.', true);
   }
-  drawBoard();
+  await drawBoard();
+  loadEnds(board);
   officialDelays(board);
+}
+
+// provenance et destination : lues dans le parcours complet de chaque train
+const endsCache = new Map();
+const clean = n => n.replace(/^Gare de /, '').replace(/ Hall \d.*$/, '');
+function routeLines(t) {
+  const e = endsCache.get(t.id) || t.ends;
+  if (e) return `<small>Provenance</small> ${esc(e[0])}<br><small>Destination</small> ${esc(e[1])}`;
+  return `<small>${e === null ? 'Provenance et destination indisponibles' : 'Provenance et destination…'}</small>`;
+}
+async function loadEnds(b) {
+  const queue = b.trains.filter(t => t.id && !t.ends && !endsCache.get(t.id));
+  const show = t => {
+    for (const el of document.querySelectorAll('#spot-out .train')) if (el.dataset.id === t.id) $('.route', el).innerHTML = routeLines(t);
+  };
+  const worker = async () => {
+    while (queue.length && board === b) {
+      const t = queue.shift();
+      try {
+        const res = await fetch(B.tripUrl(t.id));
+        if (!res.ok) throw new Error(res.status);
+        const leg = (await res.json()).legs[0];
+        t.ends = [clean(leg.from.name), clean(leg.to.name)];
+        endsCache.set(t.id, t.ends);
+      } catch {
+        endsCache.set(t.id, null);
+      }
+      show(t);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  for (const t of b.trains) t.ends ||= endsCache.get(t.id) || undefined;
+  if (board === b) try { localStorage.setItem('board', JSON.stringify(b)); } catch { /* sans mémoire */ }
 }
 
 // second avis : retards publiés par la SNCF (trains des 60 prochaines minutes)
@@ -673,13 +707,13 @@ async function drawBoard() {
       const min = Math.round((t.time - now) / 60000);
       const soon = min >= 0 && min < 90 ? `dans ${min} min` : t.leave < now - 60000 ? 'passé' : min < 0 && t.leave >= now ? 'en gare' : '';
       const info = t.convoy ? `Convoi enregistré · estimé entre ${hhmm(t.early)} et ${hhmm(t.late)}`
-        : `${t.mode}${t.line ? ' · ' + esc(t.line) : ''}<br>${t.to ? 'vers ' + esc(t.to.replace(/^Gare de /, '')) : 'venant de ' + esc(t.from.replace(/^Gare de /, ''))}${t.bearing != null ? ' (' + E.cardinal(t.bearing) + ')' : ''}`;
+        : `${t.mode}${t.line ? ' · ' + esc(t.line) : ''}${t.bearing != null ? ' · sens ' + E.cardinal(t.bearing) : ''}`;
       const when = t.convoy ? '≈ ' + hhmm(t.time) : t.stop ? (t.arr && t.dep && t.dep - t.arr >= 60000 ? hhmm(t.arr) + ' → ' + hhmm(t.dep) : hhmm(t.time)) : '≈ ' + hhmm(t.time);
       const tag = t.convoy ? '' : `<span class="tag ${t.stop ? '' : 'thru'}">${t.stop ? 'Arrêt' : 'Sans arrêt'}</span> ${t.realTime ? (t.delay > 0 ? `<span class="late">+${t.delay} min</span>` : 'temps réel : à l’heure') : 'horaire prévu'}`;
       const rough = t.rough ? '<span class="late">heure très approximative : prévois large</span>' : '';
       return `<div data-id="${esc(t.id || '')}" data-sheet="${esc(t.sheet || '')}" class="train ${t === next ? 'next' : ''} ${t.leave < now - 60000 ? 'gone' : ''} ${t.convoy ? 'convoy' : ''}">
         <div class="h"><b>${when}</b><small>${soon}</small></div>
-        <div><b>${esc(t.name)}</b><span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div><button class="more">Fiche complète : toutes les gares et bifs ›</button></div>`;
+        <div><b>${esc(t.name)}</b>${t.convoy ? '' : `<p class="route">${routeLines(t)}</p>`}<span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div><button class="more">Fiche complète : toutes les gares et bifs ›</button></div>`;
     }).join('') || `<p class="empty">${list.length ? 'Aucun train avec ces filtres sur la période.' : 'Aucun train voyageurs publié sur cette période.'}</p>`);
 }
 
@@ -689,6 +723,16 @@ $('#spot-go').onclick = async () => {
   if (!hit) return status('Gare introuvable. Choisis un nom dans la liste.', true);
   status(''); $('#spot-name').value = hit.name;
   search(hit.name, hit.lat, hit.lon);
+};
+// un seul appui : de l'heure actuelle à une heure plus tard, et la recherche part aussitôt
+$('#spot-now').onclick = () => {
+  const a = new Date(), b = new Date(+a + 36e5);
+  $('#spot-date').value = localInput(a).slice(0, 10);
+  $('#spot-from').value = localInput(a).slice(11);
+  $('#spot-to').value = localInput(b).slice(11);
+  if ($('#spot-name').value === 'Ma position' || (!$('#spot-name').value && board?.name === 'Ma position')) return $('#spot-here').click();
+  if (!$('#spot-name').value) return status('Créneau réglé. Indique maintenant la gare.', true);
+  $('#spot-go').click();
 };
 $('#spot-here').onclick = () => {
   status('Localisation…');
