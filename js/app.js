@@ -544,9 +544,17 @@ function openSpot() {
   if (board && !$('#spot-name').value) $('#spot-name').value = board.name;
   drawBoard();
 }
-let only = '', halt = ''; // filtres : type de train, puis '' | 'thru' | 'stop'
+let only = '', halt = ''; // filtres : type de train, puis '' | 'dep' | 'arr' | 'via' | 'stop' | 'thru'
 // un convoi enregistré reste visible quel que soit le filtre d'arrêt (arrêt non connu)
-const halts = (t, h) => !h || t.convoy || (h === 'stop') === !!t.stop;
+const STOPPING = ['dep', 'arr', 'via'];
+const halts = (t, h) => STOPPING.includes(h) ? role(t) === h : !h || t.convoy || (h === 'stop') === !!t.stop;
+/** Pour un train qui s'arrête ici : 'dep' (il en part), 'arr' (il y finit), 'via' (il continue). */
+function role(t) {
+  const e = endsCache.get(t.id) || t.ends;
+  if (t.convoy || !t.stop || !(e?.length >= 6) || !board) return '';
+  const here = (lat, lon) => E.dist([lat, lon], [board.lat, board.lon]) < 600;
+  return here(e[2], e[3]) ? 'dep' : here(e[4], e[5]) ? 'arr' : 'via';
+}
 $('#spot-out').onclick = async e => {
   const chip = e.target.closest('[data-kind]');
   if (chip) { only = chip.dataset.kind; return drawBoard(); }
@@ -695,7 +703,7 @@ function routeLines(t) {
   return `<small>${e === null ? 'Provenance et destination indisponibles' : 'Provenance et destination…'}</small>`;
 }
 async function loadEnds(b) {
-  const queue = b.trains.filter(t => t.id && !t.ends && !endsCache.get(t.id));
+  const queue = b.trains.filter(t => t.id && !(t.ends?.length >= 6) && !endsCache.get(t.id));
   const show = t => {
     for (const el of document.querySelectorAll('#spot-out .train')) if (el.dataset.id === t.id) $('.route', el).innerHTML = routeLines(t);
   };
@@ -706,7 +714,7 @@ async function loadEnds(b) {
         const res = await fetch(B.tripUrl(t.id));
         if (!res.ok) throw new Error(res.status);
         const leg = (await res.json()).legs[0];
-        t.ends = [clean(leg.from.name), clean(leg.to.name)];
+        t.ends = [clean(leg.from.name), clean(leg.to.name), leg.from.lat, leg.from.lon, leg.to.lat, leg.to.lon];
         endsCache.set(t.id, t.ends);
       } catch {
         endsCache.set(t.id, null);
@@ -715,8 +723,10 @@ async function loadEnds(b) {
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  for (const t of b.trains) t.ends ||= endsCache.get(t.id) || undefined;
-  if (board === b) try { localStorage.setItem('board', JSON.stringify(b)); } catch { /* sans mémoire */ }
+  for (const t of b.trains) t.ends = endsCache.get(t.id) || t.ends;
+  if (board !== b) return;
+  try { localStorage.setItem('board', JSON.stringify(b)); } catch { /* sans mémoire */ }
+  drawBoard(); // les départs, arrivées et passages sont maintenant connus
 }
 
 // second avis : retards publiés par la SNCF (trains des 60 prochaines minutes)
@@ -760,11 +770,15 @@ async function drawBoard() {
   const shown = typed.filter(t => halts(t, halt));
   const next = shown.find(t => t.leave >= now - 60000);
   const count = h => typed.filter(t => !t.convoy && halts(t, h)).length;
+  // classement départ / arrivée : attend la lecture du parcours de chaque train
+  const sorting = list.some(t => !t.convoy && t.stop && !role(t) && endsCache.get(t.id) !== null);
+  const unsorted = typed.filter(t => !t.convoy && t.stop && !role(t)).length;
   out.innerHTML = `<h2>${esc(board.name)}</h2>
     <p class="hint">${new Date(board.from).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}, de ${hhmm(board.from)} à ${hhmm(board.from + board.hours * 36e5)}</p>
     <div class="chips"><button data-kind="" class="${only ? '' : 'on'}">Tous</button>${kinds.map(k => `<button data-kind="${esc(k)}" class="${k === only ? 'on' : ''}">${esc(k)}${k === 'OUIGO' ? ` (${list.filter(t => kind(t) === k).length})` : ''}</button>`).join('')}</div>
-    <div class="chips">${[['', 'Arrêt ou non'], ['thru', 'Sans arrêt'], ['stop', 'S’arrêtent']].map(([v, l]) => `<button data-halt="${v}" class="${v === halt ? 'on' : ''}">${l} (${count(v)})</button>`).join('')}</div>
+    <div class="chips">${[['', 'Arrêt ou non'], ['dep', 'Départs'], ['arr', 'Arrivées'], ['via', 'Passages avec arrêt'], ['stop', 'Tous les arrêts'], ['thru', 'Sans arrêt']].map(([v, l]) => `<button data-halt="${v}" class="${v === halt ? 'on' : ''}">${l} (${STOPPING.includes(v) && sorting ? '…' : count(v)})</button>`).join('')}</div>
     <p class="hint">Liste de ${hhmm(board.fetched)} · ${shown.length} passage(s)${board.sncfAt ? ` · retards SNCF de ${hhmm(board.sncfAt)}` : ''} · ${sun.alt > 0 ? `soleil au ${E.cardinal(sun.az)}, ${Math.round(sun.alt)}°` : 'soleil couché'}</p>` +
+    (STOPPING.includes(halt) && unsorted ? `<p class="hint">${sorting ? 'Classement en cours' : 'Non classés (parcours indisponible)'} : ${unsorted} train(s).</p>` : '') +
     (board.unsure ? `<p class="warn">Itinéraire non vérifié pour ${board.unsure} liaison(s) : des trains sans arrêt peuvent manquer ou être listés à tort. Relance la recherche.</p>` : '') +
     (shown.map(t => {
       const min = Math.round((t.time - now) / 60000);
