@@ -30,10 +30,11 @@ const all = () => tx('readonly', s => s.getAll());
 const save = x => tx('readwrite', s => s.put(x));
 const remove = id => tx('readwrite', s => s.delete(id));
 
-let stations = [];
+let stations = [], lieux = []; // lieux : triages, bifurcations, évitements (OpenStreetMap)
 const ready = Promise.all([
   fetch('data/stations.json').then(r => r.json()).then(j => { stations = E.indexStations(j); }),
   fetch('data/lgv.json').then(r => r.json()).then(j => B.setLgv(j)),
+  fetch('data/lieux.json').then(r => r.json()).then(j => { lieux = j; }).catch(() => {}),
 ]);
 
 // ---------- navigation ----------
@@ -88,7 +89,54 @@ $('#shot').onchange = async e => {
   e.target.value = '';
 };
 
-const suggest = q => q.length < 3 ? [] : E.findStations(stations, q, 8);
+// ---------- choix d'une gare ou d'un lieu ----------
+const WORDS = { yard: 'triage faisceau', junction: 'bif bifurcation', service_station: 'evitement service', crossover: 'jonction', site: 'pr', zone: 'triage depot faisceau', workshop: 'atelier depot', depot: 'depot' };
+const LABEL = { ...KINDS, zone: 'Zone ferroviaire', workshop: 'Atelier', depot: 'Dépôt' };
+const tokens = s => E.norm(s).split(' ').filter(w => w && w !== 'du' && w !== 'des');
+let index = null;
+function places() {
+  if (index?.size !== stations.length + lieux.length) {
+    const list = [...stations.map(s => ({ name: s.name, lat: s.lat, lon: s.lon, kind: 'station', main: s.main, cc: s.cc })), ...lieux.map(([name, lat, lon, cc, kind]) => ({ name, lat, lon, kind, cc }))]
+      .map(p => ({ ...p, own: tokens(p.name), all: [...tokens(p.name), ...(WORDS[p.kind] || '').split(' ')] }));
+    index = { size: list.length, list };
+  }
+  return index.list;
+}
+function findPlaces(q, max = 8) {
+  const want = tokens(q);
+  if (!want.length || q.trim().length < 3) return [];
+  return places().filter(p => want.every(w => p.all.some(x => x.startsWith(w))))
+    // d'abord les noms les plus proches de la saisie, puis les gares
+    .map(p => ({ p, score: p.own.filter(x => !want.some(w => x.startsWith(w))).length * 2 + (p.kind === 'station' ? 0 : 1) - (want.every(w => p.all.includes(w)) ? 1 : 0) - (p.main ? 3 : 0) + (!p.cc || p.cc === 'FR' ? 0 : 4) }))
+    .sort((a, b) => a.score - b.score || a.p.name.length - b.p.name.length).slice(0, max).map(x => x.p);
+}
+const closeSugg = () => document.querySelectorAll('.sugg').forEach(x => x.remove());
+/** Liste à toucher sous le champ ; `pick` reçoit le lieu choisi. */
+function showSugg(input, pick) {
+  closeSugg();
+  const q = input.value.trim();
+  if (q.length < 3) return;
+  const box = document.createElement('div');
+  box.className = 'sugg';
+  const fill = (found, online) => {
+    box.innerHTML = found.map((p, i) => `<button type="button" data-s="${i}">${esc(p.name)} <small>${esc(p.kind === 'station' ? 'Gare' : LABEL[p.kind] || '')}</small></button>`).join('') +
+      (online ? `<p class="hint">${online}</p>` : '<button type="button" data-s="osm" class="osm">Pas dans la liste ? Chercher sur la carte</button>');
+    box.onclick = async e => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      e.stopPropagation();
+      if (b.dataset.s !== 'osm') { const p = found[+b.dataset.s]; input.value = p.name; closeSugg(); return pick(p); }
+      fill([], 'Recherche…');
+      try {
+        const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=fr,de,it,ch,es,be,lu,nl,at&q=' + encodeURIComponent(q));
+        const list = (await r.json()).map(x => ({ name: x.display_name.split(',').slice(0, 3).join(','), lat: +x.lat, lon: +x.lon, kind: x.class === 'railway' ? 'station' : '' }));
+        fill(list, list.length ? 'Résultats OpenStreetMap : vérifie que le lieu est bien au bord de la voie voulue.' : 'Rien trouvé. Saisis « latitude, longitude ».');
+      } catch { fill([], 'Recherche impossible sans connexion.'); }
+    };
+  };
+  fill(findPlaces(q));
+  input.after(box);
+}
 
 function drawForm(guessed) {
   const d = draft, f = $('#form');
@@ -105,7 +153,7 @@ function drawForm(guessed) {
   <h2>Gares de passage, dans l’ordre</h2>
   <p class="hint">Heure inconnue : laisse vide, la gare sert seulement à imposer l’itinéraire. Il faut au moins une heure en tout.</p>
   <ol>${d.points.map((p, i) => `<li data-i="${i}">
-    <input data-p="name" value="${esc(p.name)}" placeholder="Gare" list="st-list" autocomplete="off">
+    <input data-p="name" value="${esc(p.name)}" placeholder="Gare, triage, bif…" autocomplete="off">
     <div class="three"><label>Arrivée<input type="time" data-p="arr" value="${p.arr}"></label>
     <label>Départ / passage<input type="time" data-p="dep" value="${p.dep}"></label>
     <label>Arrêt (min)<input data-p="stop" value="${p.stop}" inputmode="numeric"></label></div>
@@ -123,7 +171,7 @@ formEl.addEventListener('input', e => {
     pt[t.dataset.p] = t.value;
     if (t.dataset.p === 'name') {
       delete pt.lat; delete pt.lon;
-      $('#st-list').innerHTML = suggest(t.value).map(s => `<option value="${esc(s.name)}">${s.cc}</option>`).join('');
+      ready.then(() => showSugg(t, p => Object.assign(pt, { name: p.name, lat: p.lat, lon: p.lon })));
     }
   } else if (t.dataset.k === 'locosText') {
     const found = findLocos(t.value);
@@ -145,6 +193,8 @@ async function geocode(p) {
   const co = p.name.match(/^\s*(-?\d+\.\d+)\s*[,; ]\s*(-?\d+\.\d+)\s*$/);
   if (co) return { ...p, lat: +co[1], lon: +co[2] };
   const hit = E.findStations(stations, p.name)[0];
+  const place = findPlaces(p.name, 1)[0];
+  if (!hit?.exact && place && tokens(p.name).every(w => place.all.includes(w)) && place.own.every(x => tokens(p.name).includes(x))) return { ...p, lat: place.lat, lon: place.lon, found: place.name };
   if (hit?.exact) return { ...p, lat: hit.lat, lon: hit.lon, found: hit.name };
   // lieu non voyageur (triage, évitement) : recherche OpenStreetMap
   try {
@@ -564,7 +614,8 @@ async function openTrain(t) {
   }
 }
 
-$('#spot-name').oninput = e => { $('#st-list').innerHTML = suggest(e.target.value).map(s => `<option value="${esc(s.name)}">${s.cc}</option>`).join(''); };
+let spotPick = null; // lieu choisi dans la liste
+$('#spot-name').oninput = e => { spotPick = null; ready.then(() => showSugg(e.target, p => { spotPick = p; $('#spot-go').click(); })); };
 
 /** Convois enregistrés dont le tracé passe au spot pendant la période. */
 async function convoysAt(lat, lon, from, to) {
@@ -719,7 +770,9 @@ async function drawBoard() {
 
 $('#spot-go').onclick = async () => {
   await ready;
-  const hit = E.findStations(stations, $('#spot-name').value)[0];
+  closeSugg();
+  const typed = $('#spot-name').value;
+  const hit = spotPick?.name === typed ? spotPick : E.findStations(stations, typed)[0] || findPlaces(typed, 1)[0];
   if (!hit) return status('Gare introuvable. Choisis un nom dans la liste.', true);
   status(''); $('#spot-name').value = hit.name;
   search(hit.name, hit.lat, hit.lon);

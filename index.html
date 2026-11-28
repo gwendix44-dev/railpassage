@@ -25,7 +25,6 @@
       <button id="simulate">Simulateur d’horaire</button>
     </div>
     <form id="form" hidden novalidate></form>
-    <datalist id="st-list"></datalist>
   </section>
   <section class="view" id="v-sheet" hidden></section>
   <section class="view" id="v-map" hidden>
@@ -37,7 +36,7 @@
   <section class="view" id="v-train" hidden></section>
   <section class="view" id="v-spot" hidden>
     <h1>Trains en gare</h1>
-    <input id="spot-name" placeholder="Gare (ex. La Possonnière)" list="st-list" autocomplete="off">
+    <input id="spot-name" placeholder="Gare (ex. La Possonnière)" autocomplete="off">
     <div class="when"><label>Date<input type="date" id="spot-date"></label>
     <label>De<input type="time" id="spot-from"></label>
     <label>À<input type="time" id="spot-to"></label></div>
