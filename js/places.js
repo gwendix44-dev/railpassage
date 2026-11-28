@@ -89,6 +89,7 @@ export async function placesAlong(line, stations, onStep, fetcher = fetch) {
       for (const e of await overpass(q, fetcher)) {
         const t = e.tags;
         if (t.station === 'subway' || t.station === 'light_rail' || t.subway === 'yes' || t.tram === 'yes') continue;
+        if (/petit train/i.test(t.name)) continue; // trains miniatures de parc
         const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
         if (lat != null) items.push({ name: t.name, kind: t.railway, lat, lon });
       }

@@ -67,3 +67,7 @@ tr.via td{color:var(--mut);font-size:.82rem}#v-train td .late{margin-left:4px;fo
 .when input{max-width:100%}
 .check{font-size:.82rem;border:1px solid var(--line);border-radius:8px;padding:8px;margin:10px 0 0;background:var(--card)}
 .check.bad{border-color:var(--acc);color:var(--acc);font-weight:600}.train span.ok{color:var(--ink)}
+.find{flex:1;min-width:0}.find .empty{margin:4px 0}
+.tools{align-items:flex-start;position:sticky;top:0;z-index:500;background:var(--bg);padding:6px 0;margin:4px 0}
+#v-train>.find{position:sticky;top:0;z-index:500;background:var(--bg);padding:6px 0}
+tbody tr.gone td{opacity:.38}tbody tr.maybe td{opacity:.65}

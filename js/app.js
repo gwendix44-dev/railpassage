@@ -179,7 +179,7 @@ formEl.addEventListener('submit', async e => {
       line: simplify(r.line, 10), marks: r.marks, places: pl.places, complete: pl.complete, observations: [], spot: null,
     };
     await save(sheet);
-    current = sheet; draft.id = sheet.id;
+    current = sheet; draft.id = sheet.id; filter = '';
     const approx = points.filter(p => p.approx).map(p => `${p.name} → ${p.found}`);
     status([approx.length ? 'Gares à vérifier : ' + approx.join(', ') + '.' : '', pl.complete ? '' : 'Serveur de carte indisponible : seules les gares voyageurs sont listées.'].join(' ').trim(), !!approx.length);
     show('sheet');
@@ -222,6 +222,47 @@ function sunInfo(s, r) {
   };
 }
 
+// ---------- gares dépassées et recherche ----------
+const raw = n => n.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// nom tel qu'écrit, ou sans les petits mots (« st » = « saint », « la », « de »…)
+const matches = (name, q) => raw(name).includes(raw(q)) || (!!E.norm(q) && E.norm(name).includes(E.norm(q)));
+const searchBar = value => `<div class="find"><input type="search" id="find" placeholder="Chercher une gare" aria-label="Chercher une gare" autocomplete="off" value="${esc(value)}"><p class="empty" hidden>Aucune gare de ce nom sur ce parcours.</p></div>`;
+/** Filtre les lignes sans redessiner ; une recherche porte sur toutes les gares. */
+function applySearch(el, value, mainOnly = false) {
+  const q = raw(value);
+  let found = 0;
+  for (const tr of el.querySelectorAll('tbody tr')) {
+    tr.hidden = q ? !matches(tr.dataset.name, value) : mainOnly && !tr.dataset.main;
+    if (!tr.hidden) found++;
+  }
+  $('.find .empty', el).hidden = !q || found > 0;
+}
+
+/** '' à venir, 'maybe' heure probable dépassée mais pas la plus tardive, 'gone' dépassé. */
+function passed(s, r, now = Date.now()) {
+  if (r.eta == null) return '';
+  if (s.observations.some(o => r.m <= o.m + 50)) return 'gone';
+  const at = m => +E.localToDate(s.date, m);
+  const leave = r.etd ?? r.eta;
+  if (at(leave) >= now) return '';
+  return at(Math.max(r.late ?? leave, leave)) < now ? 'gone' : 'maybe';
+}
+/** Met à jour la transparence de la fiche ou du train affiché, sans bouger la page. */
+function fade() {
+  const now = Date.now();
+  if (current && !$('#v-sheet').hidden) {
+    const rows = rowsOf(current);
+    for (const tr of document.querySelectorAll('#v-sheet tbody tr')) {
+      const state = passed(current, rows[+tr.dataset.i], now);
+      tr.classList.toggle('gone', state === 'gone');
+      tr.classList.toggle('maybe', state === 'maybe');
+    }
+  }
+  if (!$('#v-train').hidden) for (const tr of document.querySelectorAll('#v-train tbody tr')) tr.classList.toggle('gone', +tr.dataset.t > 0 && +tr.dataset.t < now);
+}
+setInterval(() => { if (!document.hidden) fade(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) fade(); });
+
 // ---------- fiche ----------
 function routeNote(s, rows) {
   const c = s.check;
@@ -263,19 +304,18 @@ function drawSheet() {
     ${s.speed ? '<small>La marge est placée juste avant l’heure annoncée suivante (garage possible n’importe où).</small>' : ''}
   </div>
   <div class="tools">
-    <input id="find" placeholder="Chercher ma gare" value="${esc(filter)}">
+    ${searchBar(filter)}
     <button id="main" class="${onlyMain ? 'on' : ''}">Principales</button>
   </div>
+  <p class="hint">Gares dépassées en transparence ; à moitié si le train a peut-être encore à passer.</p>
   <table>
     <thead><tr><th>Point</th><th></th><th>Probable</th><th>Au plus tôt – tard</th></tr></thead>
     <tbody>${rows.map((r, i) => {
     const key = r.kind === 'point' || r.kind === 'junction' || r.kind === 'yard';
-    if (onlyMain && !key) return '';
-    if (filter && !E.norm(r.name).includes(E.norm(filter))) return '';
     const stop = (r.a != null && r.d != null && r.d > r.a) || r.stop > 0;
     const time = stop ? `${E.fmt(r.eta)}<br>${E.fmt(r.etd)}` : E.fmt(r.eta);
     const win = r.known && !s.observations.length ? 'annoncé' : r.seen ? 'observé' : r.eta == null ? '' : `${E.fmt(r.early)} – ${E.fmt(r.late)}`;
-    return `<tr data-i="${i}" class="${r.known || r.kind === 'point' ? 'key' : ''} ${s.spot != null && Math.abs(r.m - s.spot) < 50 ? 'spot' : ''}">
+    return `<tr data-i="${i}" data-name="${esc(r.name)}" data-main="${key ? 1 : ''}" class="${passed(s, r)} ${r.known || r.kind === 'point' ? 'key' : ''} ${s.spot != null && Math.abs(r.m - s.spot) < 50 ? 'spot' : ''}">
       <td>${esc(r.name)}${r.tight ? ' <span title="Horaire annoncé plus rapide que le modèle">⚡</span>' : ''}${r.slack > (s.speed ? 2 : 20) ? `<small>marge ${r.slack} min avant : attente probable</small>` : ''}</td>
       <td class="k">${KINDS[r.kind] || ''}</td><td class="t">${time}</td><td class="w">${win}</td></tr>`;
   }).join('')}</tbody>
@@ -284,8 +324,9 @@ function drawSheet() {
   <button id="edit">Modifier les informations</button>
   <p class="hint">Données © contributeurs OpenStreetMap · tracé BRouter. Heures en heure d’Europe centrale.</p>`;
 
-  $('#find', el).oninput = ev => { filter = ev.target.value; drawSheet(); const f = $('#find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); };
-  $('#main', el).onclick = () => { onlyMain = !onlyMain; drawSheet(); };
+  $('#find', el).oninput = ev => { filter = ev.target.value; applySearch(el, filter, onlyMain); };
+  $('#main', el).onclick = ev => { onlyMain = !onlyMain; ev.target.classList.toggle('on', onlyMain); applySearch(el, filter, onlyMain); };
+  applySearch(el, filter, onlyMain);
   const setSpeed = async v => {
     s.speed = v ? Math.max(20, Math.min(200, v)) : null;
     await save(s);
@@ -364,9 +405,10 @@ function drawMap() {
     if (!current) return;
     const line = L.polyline(current.line, { color: '#c8102e', weight: 4 }).addTo(layer);
     for (const r of rowsOf(current)) {
-      const key = r.kind === 'point';
-      L.circleMarker([r.lat, r.lon], { radius: key ? 7 : 4, color: '#1b2a41', fillColor: key ? '#ffd23f' : '#fff', fillOpacity: 1, weight: 2, bubblingMouseEvents: false })
-        .bindTooltip(`${esc(r.name)} · ${E.fmt(r.eta)}`).on('click', () => openRow(r)).addTo(layer);
+      const key = r.kind === 'point', state = passed(current, r);
+      const alpha = state === 'gone' ? 0.3 : state === 'maybe' ? 0.6 : 1;
+      L.circleMarker([r.lat, r.lon], { radius: key ? 7 : 4, color: '#1b2a41', fillColor: key ? '#ffd23f' : '#fff', fillOpacity: alpha, opacity: alpha, weight: 2, bubblingMouseEvents: false })
+        .bindTooltip(`${esc(r.name)} · ${E.fmt(r.eta)}${state === 'gone' ? ' · passé' : ''}`).on('click', () => openRow(r)).addTo(layer);
     }
     if (focusAt) { map.setView(focusAt, 14); focusAt = null; } else map.fitBounds(line.getBounds(), { padding: [20, 20] });
   }, 50);
@@ -452,7 +494,7 @@ $('#spot-out').onclick = async e => {
   if (how) { halt = how.dataset.halt; return drawBoard(); }
   const card = e.target.closest('.train');
   if (!card) return;
-  if (card.dataset.sheet) { current = (await all()).find(s => s.id === card.dataset.sheet); show('sheet'); }
+  if (card.dataset.sheet) { current = (await all()).find(s => s.id === card.dataset.sheet); filter = ''; show('sheet'); }
   else openTrain(board.trains.find(t => t.id === card.dataset.id));
 };
 
@@ -463,21 +505,30 @@ async function openTrain(t) {
   show('train');
   el.innerHTML = `<button id="back">‹ Retour</button><h1>${esc(t.name)}</h1><p>Chargement du parcours…</p>`;
   const back = () => { opened++; show('spot'); };
+  let query = '';
   $('#back', el).onclick = back;
   const draw = (j, rows, note) => {
     const delay = (real, planned) => real && planned && real - planned >= 60000 ? `<span class="late">+${Math.round((real - planned) / 60000)}</span>` : '';
     const here = rows.reduce((best, r) => E.dist([r.lat, r.lon], at) < E.dist([best.lat, best.lon], at) ? r : best, rows[0]);
+    const typing = document.activeElement?.id === 'find';
+    const left = r => j.cancelled || r.cancelled ? 0 : (r.call ? r.dep ?? r.arr : r.pass) || 0;
     el.innerHTML = `<button id="back">‹ Retour</button>
       <h1>${esc(t.name)}</h1>
       <p>${esc(j.stops[0].name)} → ${esc(j.stops.at(-1).name)}<br><span class="hint">${esc(j.agency || '')} · ${j.cancelled ? '<b class="late">supprimé</b>' : j.realTime ? 'temps réel' : 'horaire prévu'}</span></p>
       <p class="hint">${note}</p>
+      ${searchBar(query)}
       <table><thead><tr><th>Point</th><th>Arrivée</th><th>Départ</th><th>Voie</th></tr></thead><tbody>${rows.map(r => {
-        const cls = [r.call ? 'key' : 'via', E.dist([here.lat, here.lon], at) < 3000 && r === here ? 'spot' : ''].join(' ');
-        if (!r.call) return `<tr class="${cls}"><td>${esc(r.name)} <span class="k">${KINDS[r.kind] || ''}</span></td><td></td><td>≈ ${hhmm(r.pass)}</td><td></td></tr>`;
-        return `<tr class="${cls}"><td>${r.cancelled ? '<s>' + esc(r.name) + '</s>' : esc(r.name)}</td><td>${r.arr && r !== rows[0] ? hhmm(r.arr) + delay(r.arr, r.sArr) : ''}</td><td>${r.dep && r !== rows.at(-1) ? hhmm(r.dep) + delay(r.dep, r.sDep) : ''}</td><td>${esc(r.track)}</td></tr>`;
+        const cls = [r.call ? 'key' : 'via', E.dist([here.lat, here.lon], at) < 3000 && r === here ? 'spot' : '', left(r) && left(r) < Date.now() ? 'gone' : ''].join(' ');
+        const tr = `<tr class="${cls}" data-name="${esc(r.name)}" data-t="${left(r)}">`;
+        if (!r.call) return `${tr}<td>${esc(r.name)} <span class="k">${KINDS[r.kind] || ''}</span></td><td></td><td>≈ ${hhmm(r.pass)}</td><td></td></tr>`;
+        return `${tr}<td>${r.cancelled ? '<s>' + esc(r.name) + '</s>' : esc(r.name)}</td><td>${r.arr && r !== rows[0] ? hhmm(r.arr) + delay(r.arr, r.sArr) : ''}</td><td>${r.dep && r !== rows.at(-1) ? hhmm(r.dep) + delay(r.dep, r.sDep) : ''}</td><td>${esc(r.track)}</td></tr>`;
       }).join('')}</tbody></table>
-      <p class="hint">≈ : passage sans arrêt, calculé par l’appli (non officiel).</p>`;
+      <p class="hint">≈ : passage sans arrêt, calculé par l’appli (non officiel). Gares dépassées en transparence, d’après les heures ci-dessus.</p>`;
     $('#back', el).onclick = back;
+    const find = $('#find', el);
+    find.oninput = () => { query = find.value; applySearch(el, query); };
+    applySearch(el, query);
+    if (typing) { find.focus(); find.setSelectionRange(query.length, query.length); }
   };
   try {
     const res = await fetch(B.tripUrl(t.id));
@@ -488,7 +539,7 @@ async function openTrain(t) {
     const pl = await placesAlong(j.line, stations);
     if (ticket !== opened) return;
     draw(j, B.withPassing(j, pl.places), pl.complete ? '' : 'Serveur de carte indisponible : liste des passages partielle.');
-    $('tr.spot', el)?.scrollIntoView({ block: 'center' });
+    if (!query) $('tr.spot', el)?.scrollIntoView({ block: 'center' });
   } catch {
     if (ticket === opened) { el.innerHTML = `<button id="back">‹ Retour</button><p class="warn">Parcours indisponible pour ce train. Vérifie ta connexion.</p>`; $('#back', el).onclick = back; }
   }
