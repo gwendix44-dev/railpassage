@@ -1,5 +1,5 @@
 :root{--bg:#f4f2ec;--card:#fff;--ink:#1b2a41;--mut:#667085;--line:#c9c5b8;--acc:#c8102e;--hl:#fff3c4}
-@media (prefers-color-scheme:dark){:root{--bg:#10151f;--card:#1a2130;--ink:#eef1f6;--mut:#9aa4b8;--line:#3a4357;--acc:#ff5a6e;--hl:#4a3f12}}
+:root{color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding-bottom:calc(66px + env(safe-area-inset-bottom))}
 main{max-width:640px;margin:auto;padding:12px;padding-top:max(12px,env(safe-area-inset-top))}
