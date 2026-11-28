@@ -1,6 +1,6 @@
 import { parsePost, findLocos } from './parser.js';
 import * as E from './engine.js';
-import { route, crossCheck } from './router.js';
+import { route, legAny, crossCheck } from './router.js';
 import { sncfFeed, lookup } from './sncf.js';
 import { placesAlong, onLine, simplify, KINDS } from './places.js';
 import * as B from './board.js';
@@ -507,7 +507,7 @@ async function openTrain(t) {
   const back = () => { opened++; show('spot'); };
   let query = '';
   $('#back', el).onclick = back;
-  const draw = (j, rows, note) => {
+  const draw = (j, rows, note, partial = false) => {
     const delay = (real, planned) => real && planned && real - planned >= 60000 ? `<span class="late">+${Math.round((real - planned) / 60000)}</span>` : '';
     const here = rows.reduce((best, r) => E.dist([r.lat, r.lon], at) < E.dist([best.lat, best.lon], at) ? r : best, rows[0]);
     const typing = document.activeElement?.id === 'find';
@@ -515,7 +515,8 @@ async function openTrain(t) {
     el.innerHTML = `<button id="back">‹ Retour</button>
       <h1>${esc(t.name)}</h1>
       <p>${esc(j.stops[0].name)} → ${esc(j.stops.at(-1).name)}<br><span class="hint">${esc(j.agency || '')} · ${j.cancelled ? '<b class="late">supprimé</b>' : j.realTime ? 'temps réel' : 'horaire prévu'}</span></p>
-      <p class="hint">${note}</p>
+      <p class="hint progress">${note}</p>
+      ${partial ? '<button id="retry">Réessayer pour compléter la fiche</button>' : ''}
       ${searchBar(query)}
       <table><thead><tr><th>Point</th><th>Arrivée</th><th>Départ</th><th>Voie</th></tr></thead><tbody>${rows.map(r => {
         const cls = [r.call ? 'key' : 'via', E.dist([here.lat, here.lon], at) < 3000 && r === here ? 'spot' : '', left(r) && left(r) < Date.now() ? 'gone' : ''].join(' ');
@@ -525,6 +526,7 @@ async function openTrain(t) {
       }).join('')}</tbody></table>
       <p class="hint">≈ : passage sans arrêt, calculé par l’appli (non officiel). Gares dépassées en transparence, d’après les heures ci-dessus.</p>`;
     $('#back', el).onclick = back;
+    $('#retry', el)?.addEventListener('click', () => openTrain(t));
     const find = $('#find', el);
     find.oninput = () => { query = find.value; applySearch(el, query); };
     applySearch(el, query);
@@ -532,13 +534,25 @@ async function openTrain(t) {
   };
   try {
     const res = await fetch(B.tripUrl(t.id));
-    const j = B.journey(await res.json());
+    let j = B.journey(await res.json());
     if (ticket !== opened) return;
-    draw(j, j.stops.map(s => ({ ...s, call: true })), 'Recherche des gares traversées…');
+    if (B.coarse(j.line)) {
+      draw(j, j.stops.map(s => ({ ...s, call: true })), 'Recherche des gares et bifurcations : reconstitution du tracé…');
+      j = await B.rebuild(j, legAny);
+      if (ticket !== opened) return;
+    }
+    const calls = j.stops.map(s => ({ ...s, call: true }));
+    draw(j, calls, 'Recherche des gares et bifurcations traversées… (les arrêts sont déjà affichés)');
     await ready;
-    const pl = await placesAlong(j.line, stations);
+    const pl = await placesAlong(j.line, stations, (i, n) => {
+      if (ticket === opened && n > 1) $('.progress', el).textContent = `Recherche des gares et bifurcations traversées… ${i}/${n}`;
+    });
     if (ticket !== opened) return;
-    draw(j, B.withPassing(j, pl.places), pl.complete ? '' : 'Serveur de carte indisponible : liste des passages partielle.');
+    const rows = B.withPassing(j, pl.places);
+    const count = `${j.stops.length} arrêts, ${rows.length - j.stops.length} points traversés sans arrêt.`;
+    const how = j.rebuilt ? ' La source ne publie pas le tracé de ce train : il est reconstitué par l’appli entre les arrêts.' : '';
+    if (j.gaps?.length) draw(j, rows, `Liste incomplète : tracé introuvable entre ${j.gaps.join(', ')}. ${count}`, true);
+    else draw(j, rows, (pl.complete ? count : `Serveur de carte indisponible : seules les gares voyageurs sont ajoutées, sans bifurcations. ${count}`) + how, !pl.complete);
     if (!query) $('tr.spot', el)?.scrollIntoView({ block: 'center' });
   } catch {
     if (ticket === opened) { el.innerHTML = `<button id="back">‹ Retour</button><p class="warn">Parcours indisponible pour ce train. Vérifie ta connexion.</p>`; $('#back', el).onclick = back; }
@@ -591,8 +605,10 @@ async function search(name, lat, lon, quiet = false) {
     const res = await fetch(B.url(lat, lon, new Date(+from - 5 * 60000), hours + 1 / 12));
     if (!res.ok) throw new Error(res.status);
     await ready;
-    const trains = B.passages(await res.json(), lat, lon).filter(t => t.leave >= +from && t.time <= +from + hours * 36e5);
-    board = { name, lat, lon, from: +from, hours, trains, fetched: Date.now() };
+    const segments = await res.json();
+    const unsure = await B.refine(segments, lat, lon, legAny, (i, n) => { if (!quiet) out.innerHTML = `<p>Vérification des passages sans arrêt… ${i}/${n}</p>`; });
+    const trains = B.passages(segments, lat, lon).filter(t => t.leave >= +from && t.time <= +from + hours * 36e5);
+    board = { name, lat, lon, from: +from, hours, trains, unsure, fetched: Date.now() };
     try { localStorage.setItem('board', JSON.stringify(board)); } catch { /* sans mémoire */ }
   } catch {
     if (!board || board.name !== name) { out.innerHTML = '<p class="warn">Horaires indisponibles. Vérifie ta connexion et réessaie.</p>'; return; }
@@ -647,6 +663,7 @@ async function drawBoard() {
     <div class="chips"><button data-kind="" class="${only ? '' : 'on'}">Tous</button>${kinds.map(k => `<button data-kind="${esc(k)}" class="${k === only ? 'on' : ''}">${esc(k)}</button>`).join('')}</div>
     <div class="chips">${[['', 'Arrêt ou non'], ['thru', 'Sans arrêt'], ['stop', 'S’arrêtent']].map(([v, l]) => `<button data-halt="${v}" class="${v === halt ? 'on' : ''}">${l} (${count(v)})</button>`).join('')}</div>
     <p class="hint">Liste de ${hhmm(board.fetched)} · ${shown.length} passage(s)${board.sncfAt ? ` · retards SNCF de ${hhmm(board.sncfAt)}` : ''} · ${sun.alt > 0 ? `soleil au ${E.cardinal(sun.az)}, ${Math.round(sun.alt)}°` : 'soleil couché'}</p>` +
+    (board.unsure ? `<p class="warn">Tracé non vérifié pour ${board.unsure} liaison(s) : des trains sans arrêt peuvent manquer. Relance la recherche.</p>` : '') +
     (shown.map(t => {
       const min = Math.round((t.time - now) / 60000);
       const soon = min >= 0 && min < 90 ? `dans ${min} min` : t.leave < now - 60000 ? 'passé' : min < 0 && t.leave >= now ? 'en gare' : '';
@@ -657,7 +674,7 @@ async function drawBoard() {
       const rough = t.rough ? '<span class="late">heure très approximative : prévois large</span>' : '';
       return `<div data-id="${esc(t.id || '')}" data-sheet="${esc(t.sheet || '')}" class="train ${t === next ? 'next' : ''} ${t.leave < now - 60000 ? 'gone' : ''} ${t.convoy ? 'convoy' : ''}">
         <div class="h"><b>${when}</b><small>${soon}</small></div>
-        <div><b>${esc(t.name)}</b><span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div></div>`;
+        <div><b>${esc(t.name)}</b><span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div><button class="more">Fiche complète : toutes les gares et bifs ›</button></div>`;
     }).join('') || `<p class="empty">${list.length ? 'Aucun train avec ces filtres sur la période.' : 'Aucun train voyageurs publié sur cette période.'}</p>`);
 }
 

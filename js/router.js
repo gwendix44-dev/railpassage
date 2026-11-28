@@ -7,8 +7,12 @@ const NOGOS = '&nogos=2.3470,48.8615,700%7C2.2950,48.8745,500%7C2.3300,48.8728,4
 async function ask(a, b, fetcher) {
   const url = `https://brouter.de/brouter?lonlats=${a[1].toFixed(5)},${a[0].toFixed(5)}%7C${b[1].toFixed(5)},${b[0].toFixed(5)}&profile=rail&alternativeidx=0&format=geojson${NOGOS}`;
   if (cache.has(url)) return cache.get(url);
-  const res = await fetcher(url);
-  const text = await res.text();
+  let text = await (await fetcher(url)).text();
+  // serveur public surchargé : il abandonne le calcul, on redemande
+  for (let n = 1; n <= 2 && /watchdog|operation killed/i.test(text); n++) {
+    await new Promise(r => setTimeout(r, 1500 * n));
+    text = await (await fetcher(url)).text();
+  }
   let out = null;
   try {
     const line = JSON.parse(text).features[0].geometry.coordinates.map(c => [c[1], c[0]]);
@@ -76,4 +80,17 @@ export async function crossCheck(points, line, fetcher = fetch) {
     if (!worst || m - gap > worst[1] - worst[0]) worst = [gap, m];
   }
   return { common: Math.round(100 * near / n), len: Math.round(path.distance), worst: worst && worst[1] - worst[0] >= 1000 ? worst : null };
+}
+
+/** Tronçon d'un train voyageurs : second calculateur (OpenRailRouting) si BRouter échoue. */
+export async function legAny(a, b, fetcher = fetch) {
+  try {
+    return await leg(a, b, fetcher);
+  } catch (e) {
+    const res = await fetcher(`https://routing.openrailrouting.org/route?point=${a[0].toFixed(5)},${a[1].toFixed(5)}&point=${b[0].toFixed(5)},${b[1].toFixed(5)}&profile=non_tgv&points_encoded=false&instructions=false`);
+    const path = (await res.json()).paths?.[0];
+    if (!path) throw e;
+    const line = path.points.coordinates.map(c => [c[1], c[0]]);
+    return { line, len: cumulate(line).at(-1) };
+  }
 }

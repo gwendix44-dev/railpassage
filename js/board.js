@@ -1,5 +1,5 @@
 // Trains commerciaux passant à un endroit (avec ou sans arrêt), d'après les horaires ouverts via Transitous.
-import { cumulate, project, bearingAt, dist, schedule, trainModel } from './engine.js';
+import { cumulate, project, bearingAt, dist, schedule, trainModel, norm } from './engine.js';
 
 const RAIL = { HIGHSPEED_RAIL: 'Grande vitesse', LONG_DISTANCE: 'Grandes lignes', NIGHT_RAIL: 'Nuit', REGIONAL_RAIL: 'Régional', REGIONAL_FAST_RAIL: 'Régional', SUBURBAN: 'RER / banlieue', RAIL: 'Train' };
 const STOP_AT = 400; // m : un arrêt à moins de cette distance = arrêt au spot
@@ -17,10 +17,57 @@ export function decode(str, precision = 5) {
   return out;
 }
 
+// Certains jeux de données (TER Pays de la Loire…) ne publient que des lignes droites entre les arrêts.
+// On reconstitue alors le tracé sur les voies, sinon les gares traversées sans arrêt sont perdues.
+
+/** Parcours complet dessiné trop grossièrement (en moyenne plus d'1 km entre deux points). */
+export const coarse = line => line.length > 1 && cumulate(line).at(-1) / (line.length - 1) > 1000;
+
+/** Redessine le parcours d'un train arrêt par arrêt ; un tronçon introuvable reste en ligne droite. */
+export async function rebuild(j, leg) {
+  if (!coarse(j.line)) return j;
+  let line = [];
+  const gaps = [], marks = [0];
+  for (let i = 1; i < j.stops.length; i++) {
+    const a = [j.stops[i - 1].lat, j.stops[i - 1].lon], b = [j.stops[i].lat, j.stops[i].lon];
+    let part;
+    try { part = (await leg(a, b)).line; } catch { part = [a, b]; gaps.push(`${j.stops[i - 1].name} → ${j.stops[i].name}`); }
+    line = line.concat(line.length ? part.slice(1) : part);
+    marks.push(cumulate(line).at(-1));
+  }
+  return { ...j, line, stops: j.stops.map((s, i) => ({ ...s, m: marks[i] })), rebuilt: true, gaps };
+}
+
+/** Liaisons en ligne droite pouvant passer au point : on leur donne leur tracé réel. Renvoie le nombre d'échecs. */
+export async function refine(segments, lat, lon, leg, onStep) {
+  const pairs = new Map();
+  for (const s of segments) {
+    if (!RAIL[s.mode] || !s.polyline || s.mode === 'HIGHSPEED_RAIL') continue;
+    const line = decode(s.polyline);
+    if (line.length !== 2) continue;
+    const a = [s.from.lat, s.from.lon], b = [s.to.lat, s.to.lon], total = dist(a, b);
+    if (total < 2000 || dist(a, [lat, lon]) < STOP_AT || dist(b, [lat, lon]) < STOP_AT) continue;
+    const hit = project(line, cumulate(line), [lat, lon]);
+    if (hit.off > Math.min(15000, 1000 + total * 0.3)) continue;
+    const key = a + '|' + b;
+    if (!pairs.has(key)) pairs.set(key, { a, b, list: [] });
+    pairs.get(key).list.push(s);
+  }
+  let failed = 0, n = 0;
+  for (const p of pairs.values()) {
+    onStep?.(++n, pairs.size);
+    try {
+      const r = await leg(p.a, p.b);
+      for (const s of p.list) s.line = r.line;
+    } catch { failed++; }
+  }
+  return failed;
+}
+
 export function url(lat, lon, from, hours) {
   const iso = d => d.toISOString().slice(0, 19) + 'Z';
   // marge avant/après : un segment long peut passer au spot loin de ses extrémités
-  return `https://api.transitous.org/api/v5/map/trips?zoom=12&precision=5&min=${(lat - 0.01).toFixed(4)},${(lon - 0.015).toFixed(4)}&max=${(lat + 0.01).toFixed(4)},${(lon + 0.015).toFixed(4)}` +
+  return `https://api.transitous.org/api/v5/map/trips?zoom=12&precision=5&min=${(lat - 0.03).toFixed(4)},${(lon - 0.045).toFixed(4)}&max=${(lat + 0.03).toFixed(4)},${(lon + 0.045).toFixed(4)}` +
     `&startTime=${iso(from)}&endTime=${iso(new Date(+from + hours * 36e5))}`;
 }
 
@@ -95,7 +142,7 @@ export function journey(data) {
 
 /** Insère les points traversés entre les arrêts et estime leur heure de passage. */
 export function withPassing(j, places) {
-  const extra = places.filter(p => !j.stops.some(s => Math.abs(s.m - p.m) < 700) && p.m > j.stops[0].m && p.m < j.stops.at(-1).m);
+  const extra = places.filter(p => !j.stops.some(s => Math.abs(s.m - p.m) < 700 || (Math.abs(s.m - p.m) < 4000 && norm(s.name) === norm(p.name))) && p.m > j.stops[0].m && p.m < j.stops.at(-1).m);
   const rows = [...j.stops.map(s => ({ ...s, call: true })), ...extra.map(p => ({ name: p.name, kind: p.kind, lat: p.lat, lon: p.lon, m: p.m, call: false }))].sort((a, b) => a.m - b.m);
   const base = j.stops[0].dep;
   const min = t => t == null ? null : (t - base) / 60000;
@@ -108,7 +155,7 @@ export function passages(segments, lat, lon) {
   const trips = new Map();
   for (const s of segments) {
     if (!RAIL[s.mode] || !s.polyline) continue;
-    const line = decode(s.polyline);
+    const line = s.line || decode(s.polyline);
     if (line.length < 2) continue;
     const cum = cumulate(line), hit = project(line, cum, [lat, lon]), total = cum.at(-1);
     const dep = Date.parse(s.departure), arr = Date.parse(s.arrival);
