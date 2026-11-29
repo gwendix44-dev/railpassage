@@ -50,17 +50,18 @@ export async function leg(a, b, fetcher = fetch) {
 export async function route(points, onStep, fetcher = fetch) {
   let line = [];
   const marks = [0];
-  let total = 0, backup = false;
+  let total = 0, backup = false, swapped = false;
   for (let i = 1; i < points.length; i++) {
     onStep?.(i, points.length - 1);
     // calculateur principal en panne ou trop lent : le second prend le relais pour ce tronçon
-    const r = await legAny(points[i - 1], points[i], fetcher);
+    const r = await convoyLeg(points[i - 1], points[i], fetcher);
     backup ||= !!r.backup;
+    swapped ||= !!r.swapped;
     line = line.concat(line.length ? r.line.slice(1) : r.line);
     total += r.len;
     marks.push(total);
   }
-  return { line, marks, backup };
+  return { line, marks, backup, swapped };
 }
 
 /** Recoupe un tracé avec un second calculateur (OpenRailRouting). Les deux lisent OpenStreetMap. */
@@ -95,6 +96,26 @@ export async function legAny(a, b, fetcher = fetch) {
     const line = path.points.coordinates.map(c => [c[1], c[0]]);
     return { line, len: cumulate(line).at(-1), backup: true };
   }
+}
+
+// mêmes zones que NOGOS, pour le second calculateur
+const TUNNELS = [[48.8615, 2.347, 700], [48.8745, 2.295, 500], [48.8728, 2.33, 400]];
+
+/**
+ * Tronçon d'un convoi. Le calculateur principal fait parfois un grand détour faute de savoir passer
+ * à un endroit (Grande Ceinture entre Stains et Bobigny) : on prend alors le chemin du second.
+ */
+export async function convoyLeg(a, b, fetcher = fetch) {
+  const main = await legAny(a, b, fetcher);
+  if (main.backup) return main;
+  try {
+    const res = await fetcher(`https://routing.openrailrouting.org/route?point=${a[0].toFixed(5)},${a[1].toFixed(5)}&point=${b[0].toFixed(5)},${b[1].toFixed(5)}&profile=non_tgv&points_encoded=false&instructions=false`);
+    const line = (await res.json()).paths[0].points.coordinates.map(c => [c[1], c[0]]);
+    const cum = cumulate(line), len = cum.at(-1);
+    if (len < main.len * 0.85 && main.len - len > 2000 && dist(line[0], a) < 600 && dist(line.at(-1), b) < 600
+      && TUNNELS.every(([lat, lon, r]) => project(line, cum, [lat, lon]).off > r)) return { line, len, swapped: true };
+  } catch { /* second calculateur indisponible : on garde le premier */ }
+  return main;
 }
 
 const fast = new Map();

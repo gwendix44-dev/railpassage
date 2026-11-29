@@ -234,7 +234,7 @@ formEl.addEventListener('submit', async e => {
     const pl = await placesAlong(r.line, stations, (i, n) => status(`Gares et bifurcations ${i}/${n}…`));
     status('Recoupement de l’itinéraire…');
     // tracé de secours : le comparer au calculateur qui l'a produit ne prouverait rien
-    const check = r.backup ? null : await crossCheck(points.map(p => [p.lat, p.lon]), r.line).catch(() => null);
+    const check = r.swapped ? { swapped: true } : r.backup ? null : await crossCheck(points.map(p => [p.lat, p.lon]), r.line).catch(() => null);
     const sheet = {
       check,
       id: draft.id || Date.now().toString(36), title: draft.title || `${points[0].name} → ${points.at(-1).name}`,
@@ -333,6 +333,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) fade
 function routeNote(s, rows) {
   const c = s.check;
   if (!c) return '<p class="check">Itinéraire non recoupé (second calculateur indisponible). Recalcule la fiche avec du réseau.</p>';
+  if (c.swapped) return '<p class="check">Le calculateur principal faisait un grand détour : le chemin plus court du second calculateur est retenu sur ce passage. Vérifie-le sur la carte.</p>';
   const near = m => rows.reduce((a, r) => Math.abs(r.m - m) < Math.abs(a.m - m) ? r : a, rows[0]).name;
   const own = Math.round(s.marks.at(-1) / 1000), other = Math.round(c.len / 1000);
   if (c.common >= 95 && !c.worst) return `<p class="check ok">✓ Itinéraire recoupé : ${c.common} % commun avec un second calculateur (${own} km et ${other} km). Cela ne prouve pas que le convoi passera par là.</p>`;
