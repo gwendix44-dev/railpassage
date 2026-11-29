@@ -4,6 +4,8 @@ import { cumulate, project, dist } from './engine.js';
 const SERVERS = ['https://overpass.openstreetmap.fr/api/interpreter', 'https://overpass-api.de/api/interpreter'];
 export const KINDS = { station: 'Gare', halt: 'Halte', junction: 'Bif.', yard: 'Triage', service_station: 'Évit.', crossover: 'Jonct.', site: 'PR' };
 const RADIUS = 300;
+// points ajoutés à la main, absents d'OpenStreetMap comme points ferroviaires
+export const MANUAL = [{ name: 'Le Plant-Champigny', kind: 'site', lat: 48.82117, lon: 2.50697 }];
 
 /** Douglas-Peucker, tolérance en mètres. */
 export function simplify(line, tol) {
@@ -94,10 +96,10 @@ export async function placesAlong(line, stations, onStep, fetcher = fetch) {
         if (lat != null) items.push({ name: t.name, kind: t.railway, lat, lon });
       }
     }
-    return { places: onLine(items, line), complete: true };
+    return { places: onLine([...MANUAL, ...items], line), complete: true };
   } catch {
     // repli : gares voyageurs seulement
     const items = stations.filter(s => !/ GR$/.test(s.name)).map(s => ({ name: s.name, kind: 'station', lat: s.lat, lon: s.lon }));
-    return { places: onLine(items, line, 250), complete: false };
+    return { places: onLine([...MANUAL, ...items], line, 250), complete: false };
   }
 }
