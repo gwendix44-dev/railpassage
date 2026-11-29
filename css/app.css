@@ -76,3 +76,9 @@ tbody tr.gone td{opacity:.38}tbody tr.maybe td{opacity:.65}
 .sugg{border:1px solid var(--ink);border-radius:8px;background:var(--card);margin:4px 0;overflow:hidden}.sugg button{margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;padding:12px 10px}.sugg small{color:var(--mut);margin-left:4px}.sugg .osm{color:var(--acc);font-size:.85rem}.sugg p{margin:8px 10px}
 .speed .lesson { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 8px 0 0; }
 .speed .lesson input { width: auto; margin: 0; }
+.aim { position: relative; margin-top: 8px; }
+#pmap { height: 55vh; min-height: 300px; border-radius: 10px; }
+.aim i { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 2px solid #1b2a41; pointer-events: none; z-index: 500;
+  background: linear-gradient(#1b2a41, #1b2a41) center / 2px 100% no-repeat, linear-gradient(#1b2a41, #1b2a41) center / 100% 2px no-repeat; }
+#place-list article { display: flex; align-items: center; gap: 8px; }
+#place-list article div { flex: 1; display: flex; flex-direction: column; }

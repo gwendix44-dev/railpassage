@@ -3,7 +3,8 @@ import * as E from './engine.js';
 import { lessonOf, learned } from './learn.js';
 import { route, legAny, fastLeg, crossCheck } from './router.js';
 import { sncfFeed, lookup } from './sncf.js';
-import { placesAlong, onLine, simplify, KINDS } from './places.js';
+import { placesAlong, onLine, simplify, setMine, added, KINDS } from './places.js';
+import { myPlaces, initPlaces, openPlaces } from './mine.js';
 import * as B from './board.js';
 import { VSOE, VSOE_URL } from './vsoe.js';
 
@@ -107,7 +108,7 @@ const tokens = s => E.norm(s).split(' ').filter(w => w && w !== 'du' && w !== 'd
 let index = null;
 function places() {
   if (index?.size !== stations.length + lieux.length) {
-    const list = [...stations.map(s => ({ name: s.name, lat: s.lat, lon: s.lon, kind: 'station', main: s.main, cc: s.cc })), ...lieux.map(([name, lat, lon, cc, kind]) => ({ name, lat, lon, kind, cc }))]
+    const list = [...myPlaces.map(p => ({ name: p.name, lat: p.lat, lon: p.lon, kind: p.kind, main: 1, mine: true })), ...stations.map(s => ({ name: s.name, lat: s.lat, lon: s.lon, kind: 'station', main: s.main, cc: s.cc })), ...lieux.map(([name, lat, lon, cc, kind]) => ({ name, lat, lon, kind, cc }))]
       .map(p => ({ ...p, own: tokens(p.name), all: [...tokens(p.name), ...(WORDS[p.kind] || '').split(' ')] }));
     index = { size: list.length, list };
   }
@@ -118,7 +119,7 @@ function findPlaces(q, max = 8) {
   if (!want.length || q.trim().length < 3) return [];
   return places().filter(p => want.every(w => p.all.some(x => x.startsWith(w))))
     // d'abord les noms les plus proches de la saisie, puis les gares
-    .map(p => ({ p, score: p.own.filter(x => !want.some(w => x.startsWith(w))).length * 2 + (p.kind === 'station' ? 0 : 1) - (want.every(w => p.all.includes(w)) ? 1 : 0) - (p.main ? 3 : 0) + (!p.cc || p.cc === 'FR' ? 0 : 4) }))
+    .map(p => ({ p, score: p.own.filter(x => !want.some(w => x.startsWith(w))).length * 2 + (p.kind === 'station' ? 0 : 1) - (want.every(w => p.all.includes(w)) ? 1 : 0) - (p.main ? 3 : 0) - (p.mine ? 10 : 0) + (!p.cc || p.cc === 'FR' ? 0 : 4) }))
     .sort((a, b) => a.score - b.score || a.p.name.length - b.p.name.length).slice(0, max).map(x => x.p);
 }
 const closeSugg = () => document.querySelectorAll('.sugg').forEach(x => x.remove());
@@ -131,11 +132,18 @@ function showSugg(input, pick) {
   box.className = 'sugg';
   const fill = (found, online) => {
     box.innerHTML = found.map((p, i) => `<button type="button" data-s="${i}">${esc(p.name)} <small>${esc(p.kind === 'station' ? 'Gare' : LABEL[p.kind] || '')}</small></button>`).join('') +
-      (online ? `<p class="hint">${online}</p>` : '<button type="button" data-s="osm" class="osm">Pas dans la liste ? Chercher sur la carte</button>');
+      (online ? `<p class="hint">${online}</p>` : '<button type="button" data-s="osm" class="osm">Pas dans la liste ? Chercher sur la carte</button>') +
+      '<button type="button" data-s="add" class="osm">Ajouter moi-même ce lieu (carte)</button>';
     box.onclick = async e => {
       const b = e.target.closest('[data-s]');
       if (!b) return;
       e.stopPropagation();
+      if (b.dataset.s === 'add') {
+        const from = document.querySelector('.view:not([hidden])').id.slice(2);
+        closeSugg();
+        // une fois enregistré, on revient au champ d'où l'on vient, déjà rempli
+        return addPlace(input.value.trim(), p => { show(from); input.value = p.name; pick(p); });
+      }
       if (b.dataset.s !== 'osm') { const p = found[+b.dataset.s]; input.value = p.name; closeSugg(); return pick(p); }
       fill([], 'Recherche…');
       try {
@@ -201,6 +209,8 @@ formEl.addEventListener('click', e => {
 
 async function geocode(p) {
   if (p.lat != null) return p;
+  const own = myPlaces.find(x => E.norm(x.name) === E.norm(p.name));
+  if (own) return { ...p, lat: own.lat, lon: own.lon, found: own.name };
   const co = p.name.match(/^\s*(-?\d+\.\d+)\s*[,; ]\s*(-?\d+\.\d+)\s*$/);
   if (co) return { ...p, lat: +co[1], lon: +co[2] };
   // abréviations des fiches (BV = bâtiment voyageurs, FP…) : à ôter pour reconnaître la gare
@@ -262,7 +272,11 @@ function rowsOf(s) {
   const extra = s.places.filter(x => !own.some(o => Math.abs(o.m - x.m) < 350 || (Math.abs(o.m - x.m) < 2000 && E.norm(o.name) === E.norm(x.name))))
     .map(x => ({ name: x.name, kind: x.kind, lat: x.lat, lon: x.lon, m: x.m, a: null, d: null, stop: 0 }));
   const bare = n => E.norm(n.replace(/\(.*?\)/g, ''));
-  const merged = [...own, ...extra].sort((a, b) => a.m - b.m)
+  // lieux ajoutés après le calcul de la fiche : replacés sur son tracé
+  const k = s.marks.at(-1) / E.cumulate(s.line).at(-1);
+  const late = onLine(added(), s.line).map(x => ({ name: x.name, kind: x.kind, lat: x.lat, lon: x.lon, m: x.m * k, a: null, d: null, stop: 0 }))
+    .filter(x => ![...own, ...extra].some(o => Math.abs(o.m - x.m) < 2000 && E.norm(o.name) === E.norm(x.name)) && !own.some(o => Math.abs(o.m - x.m) < 350));
+  const merged = [...own, ...extra, ...late].sort((a, b) => a.m - b.m)
     .filter((x, i, l) => x.kind === 'point' || !l.slice(0, i).some(o => x.m - o.m < 600 && bare(o.name) === bare(x.name)));
   let rows = E.schedule(merged, modelOf(s));
   for (const o of [...s.observations].sort((a, b) => a.m - b.m)) {
@@ -501,6 +515,11 @@ $('#me').onclick = () => {
     () => status('Position indisponible. Touche la voie sur la carte à la place.', true),
     { enableHighAccuracy: true, timeout: 15000 });
 };
+
+// ---------- mes lieux ----------
+const addPlace = (name, then) => { show('place'); openPlaces(name, then); };
+setMine(myPlaces);
+initPlaces(() => { index = null; setMine(myPlaces); }, addPlace);
 
 // ---------- calendrier ----------
 let month = new Date(), picked = null;

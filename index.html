@@ -25,6 +25,7 @@
       <button id="simulate">Simulateur d’horaire</button>
     </div>
     <form id="form" hidden novalidate></form>
+    <button data-places>Mes lieux : ajouter une gare inconnue</button>
   </section>
   <section class="view" id="v-sheet" hidden></section>
   <section class="view" id="v-map" hidden>
@@ -43,7 +44,22 @@
     <button id="spot-now">Maintenant → +1 h</button>
     <div class="two"><button id="spot-go" class="primary">Voir les trains</button><button id="spot-here">Là où je suis</button></div>
     <div id="spot-out"></div>
+    <button data-places>Mes lieux : ajouter une gare inconnue</button>
     <p class="hint">Retards SNCF : data.gouv.fr (ODbL). Horaires voyageurs publiés, via <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous et ses sources</a> · © OpenStreetMap. Fret, machines seules et convois spéciaux n’y figurent pas. Pas de notification : garde l’écran ouvert.</p>
+  </section>
+  <section class="view" id="v-place" hidden>
+    <h1>Mes lieux</h1>
+    <p class="hint">Pour une gare, un triage ou un point de spot que l’appli ne connaît pas.</p>
+    <input id="place-name" placeholder="Nom du lieu" autocomplete="off">
+    <label>Nature<select id="place-kind"></select></label>
+    <div class="two"><input id="place-q" placeholder="Chercher : commune, rue…" autocomplete="off"><button id="place-search">Chercher</button></div>
+    <div class="aim"><div id="pmap"></div><i></i></div>
+    <p class="hint">Déplace la carte (ou touche-la) pour mettre la croix exactement sur la voie.</p>
+    <p class="hint" id="place-co"></p>
+    <button id="place-me">Utiliser ma position</button>
+    <button id="place-save" class="primary">Enregistrer ce lieu</button>
+    <p id="place-msg" role="status"></p>
+    <div id="place-list"></div>
   </section>
 </main>
 <dialog id="row"></dialog>
