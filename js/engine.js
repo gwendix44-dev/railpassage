@@ -97,12 +97,12 @@ export function locoInfo(name) {
   return null;
 }
 export const TYPE_DEF = {
-  cmr: { label: 'CMR (matériel radié)', v: 100, t: 600 },
-  militaire: { label: 'Militaire', v: 100, t: 1200 },
-  fret: { label: 'Fret', v: 100, t: 1400 },
-  voyageurs: { label: 'Voyageurs / spécial', v: 140, t: 400 },
-  travaux: { label: 'Travaux', v: 90, t: 400 },
-  autre: { label: 'Autre', v: 100, t: 600 },
+  cmr: { label: 'CMR (matériel radié)', short: 'CMR', v: 100, t: 600 },
+  militaire: { label: 'Militaire', short: 'Militaire', v: 100, t: 1200 },
+  fret: { label: 'Fret', short: 'Fret', v: 100, t: 1400 },
+  voyageurs: { label: 'Voyageurs / spécial', short: 'Voyageurs', v: 140, t: 400 },
+  travaux: { label: 'Infra / travaux', short: 'Infra', v: 90, t: 400 },
+  autre: { label: 'Autre', short: 'Spécial', v: 100, t: 600 },
 };
 
 /** Vitesse limite, puissance, tonnage et accélération retenus. */

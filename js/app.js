@@ -1,5 +1,6 @@
 import { parsePost, findLocos } from './parser.js';
 import * as E from './engine.js';
+import { autoTitle, titleOf } from './title.js';
 import { lessonOf, learned } from './learn.js';
 import { route, legAny, fastLeg, crossCheck } from './router.js';
 import { sncfFeed, lookup } from './sncf.js';
@@ -162,7 +163,7 @@ function drawForm(guessed) {
   const types = Object.entries(E.TYPE_DEF).map(([k, v]) => `<option value="${k}" ${k === d.type ? 'selected' : ''}>${v.label}</option>`).join('');
   const m = E.trainModel({ ...d, vmax: +d.vmax || null, tonnage: +d.tonnage || null });
   f.innerHTML = `
-  <label>Titre<input data-k="title" value="${esc(d.title)}"></label>
+  <label>Titre (automatique si vide)<input data-k="title" value="${esc(d.titleManual || /^VSOE/.test(d.title) ? d.title : '')}" placeholder="${esc(autoTitle(d) || 'Catégorie + départ → arrivée')}"></label>
   <div class="two"><label>Date ${guessed ? '<em>à vérifier</em>' : ''}<input type="date" data-k="date" value="${d.date}"></label>
   <label>Type<select data-k="type">${types}</select></label></div>
   <div class="two"><label>Engins en tête<input data-k="locosText" value="${esc(d.locos.join(', '))}" placeholder="BB 67400, UM2"></label>
@@ -195,7 +196,12 @@ formEl.addEventListener('input', e => {
   } else if (t.dataset.k === 'locosText') {
     const found = findLocos(t.value);
     draft.locos = found.length ? found : t.value.split(',').map(x => x.trim()).filter(Boolean);
-  } else if (t.dataset.k) draft[t.dataset.k] = t.value;
+  } else if (t.dataset.k) {
+    draft[t.dataset.k] = t.value;
+    if (t.dataset.k === 'title') draft.titleManual = !!t.value.trim();
+  }
+  const title = $('[data-k="title"]', formEl);
+  if (title) title.placeholder = autoTitle(draft) || 'Catégorie + départ → arrivée';
 });
 formEl.addEventListener('click', e => {
   const a = e.target.dataset?.a;
@@ -247,7 +253,8 @@ formEl.addEventListener('submit', async e => {
     const check = r.swapped ? { swapped: true } : r.backup ? null : await crossCheck(points.map(p => [p.lat, p.lon]), r.line).catch(() => null);
     const sheet = {
       check,
-      id: draft.id || Date.now().toString(36), title: draft.title || `${points[0].name} → ${points.at(-1).name}`,
+      id: draft.id || Date.now().toString(36), title: titleOf({ ...draft, points }), titleManual: !!draft.titleManual,
+      watch: !!(current && current.id === draft.id ? current.watch : draft.watch),
       type: draft.type, date: draft.date || today(), sillon: draft.sillon, locos: draft.locos,
       tonnage: +draft.tonnage || null, vmax: +draft.vmax || null, speed: draft.speed || null, raw: draft.raw, points,
       line: simplify(r.line, 10), marks: r.marks, places: pl.places, complete: pl.complete, observations: [], spot: null,
@@ -374,6 +381,7 @@ function bindChips(el, query) {
   };
 }
 let filter = '';
+const watchLabel = s => s.watch ? '★ À spotter' : '☆ Noté, non prévu en spot';
 function drawSheet() {
   const el = $('#v-sheet');
   if (!current) { el.innerHTML = '<p class="empty">Aucune fiche ouverte. Ajoute un post ou choisis un convoi dans le calendrier.</p>'; return; }
@@ -383,7 +391,8 @@ function drawSheet() {
   <header class="fiche">
     <div class="box"><b>${esc((E.TYPE_DEF[s.type] || E.TYPE_DEF.autre).label)}</b><span>${esc(s.locos.join(' · ') || 'engin non précisé')}</span><span>${m.tonnage} t${s.tonnage ? '' : ' (supposé)'} · V${m.vmax}${s.vmax ? '' : ' (supposé)'}</span></div>
     <div class="box"><b>MARCHE ${esc(s.sillon || '—')}</b><span>${frDate(s.date)}</span><span>${(s.marks.at(-1) / 1000).toFixed(0)} km</span></div>
-    <h1>${esc(s.title)}</h1>
+    <h1>${esc(titleOf(s))}</h1>
+    <button id="watch" class="watch ${s.watch ? 'on' : ''}">${watchLabel(s)}</button>
     <p class="od">de : ${esc(rows[0].name)} (${E.fmt(rows[0].etd)})<br>à : ${esc(rows.at(-1).name)} (${E.fmt(rows.at(-1).eta)})</p>
     <p class="warn">Estimation personnelle, non officielle. Un garage ou un retard peut tout décaler.</p>
   </header>
@@ -425,6 +434,7 @@ function drawSheet() {
     await save(s);
     const y = window.scrollY; drawSheet(); window.scrollTo(0, y);
   };
+  $('#watch', el).onclick = async () => { s.watch = !s.watch; await save(s); drawSheet(); };
   $('#lesson', el).onchange = async ev => { s.noLearn = !ev.target.checked; await save(s); learn(s); drawSheet(); };
   $('#speed', el).onchange = ev => setSpeed(parseInt(ev.target.value, 10) || 0);
   $('.speed', el).onclick = ev => {
@@ -522,7 +532,7 @@ setMine(myPlaces);
 initPlaces(() => { index = null; setMine(myPlaces); }, addPlace);
 
 // ---------- calendrier ----------
-let month = new Date(), picked = null;
+let month = new Date(), picked = null, vsoeOpen = false;
 async function drawCalendar() {
   const el = $('#v-cal'), sheets = (await all()).sort((a, b) => a.date.localeCompare(b.date));
   const y = month.getFullYear(), mo = month.getMonth();
@@ -530,26 +540,36 @@ async function drawCalendar() {
   const iso = d => `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   const cells = Array(first).fill('<span></span>');
   for (let d = 1; d <= days; d++) {
-    const n = sheets.filter(s => s.date === iso(d)).length;
+    const day = sheets.filter(s => s.date === iso(d)), n = day.length;
     const v = VSOE.some(x => x.date === iso(d));
-    cells.push(`<button data-d="${iso(d)}" class="${iso(d) === today() ? 'today' : ''} ${picked === iso(d) ? 'on' : ''}">${d}${n || v ? `<i>${'•'.repeat(Math.min(n, 3))}${v ? '<u>◆</u>' : ''}</i>` : ''}</button>`);
+    const mark = day.some(s => s.watch) ? 'spotday' : n ? 'noted' : '';
+    cells.push(`<button data-d="${iso(d)}" class="${mark} ${iso(d) === today() ? 'today' : ''} ${picked === iso(d) ? 'on' : ''}">${d}${n || v ? `<i>${n ? (mark === 'spotday' ? '★' : '') + (n > 1 || mark !== 'spotday' ? n : '') : ''}${v ? '<u>◆</u>' : ''}</i>` : ''}</button>`);
   }
   const list = picked ? sheets.filter(s => s.date === picked) : [...sheets.filter(s => s.date >= today()), ...sheets.filter(s => s.date < today()).reverse()];
   el.innerHTML = `
     <div class="month"><button data-m="-1" aria-label="Mois précédent">‹</button><h2>${month.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}</h2><button data-m="1" aria-label="Mois suivant">›</button></div>
     <div class="grid">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<b>${x}</b>`).join('')}${cells.join('')}</div>
+    <p class="legend"><span class="spotday">★ à spotter</span><span class="noted">noté</span><span>◆ VSOE</span></p>
     <h2>${picked ? frDate(picked) : 'Mes convois'}</h2>
-    ${list.map(s => `<article data-id="${s.id}"><div><b>${esc(s.title)}</b><span>${frDate(s.date)} · ${esc(s.points[0].name)} → ${esc(s.points.at(-1).name)}${s.date < today() ? ' · passé' : ''}</span></div><button data-del="${s.id}" aria-label="Supprimer">✕</button></article>`).join('') || '<p class="empty">Rien à cette date.</p>'}
-    <h2>Venice Simplon-Orient-Express ◆</h2>
+    ${list.map(s => `<article data-id="${s.id}" class="${s.watch ? 'spotday' : ''} ${s.date < today() ? 'old' : ''}"><div><b>${esc(titleOf(s))}</b><span>${frDate(s.date)} · ${esc(s.points[0].name)} → ${esc(s.points.at(-1).name)}${s.date < today() ? ' · passé' : ''}</span><button data-watch="${s.id}" class="watch ${s.watch ? 'on' : ''}">${watchLabel(s)}</button></div><button data-del="${s.id}" aria-label="Supprimer">✕</button></article>`).join('') || '<p class="empty">Rien à cette date.</p>'}
+    <details id="vsoe-box" ${vsoeOpen || (picked && VSOE.some(x => x.date === picked)) ? 'open' : ''}>
+    <summary>Venice Simplon-Orient-Express ◆</summary>
     ${VSOE.map((x, i) => ({ ...x, i })).filter(x => picked ? x.date === picked : x.date >= today()).slice(0, picked ? 9 : 5).map(x => `<div class="vsoe"><div><b>${x.from} → ${x.to}</b><span>${x.dep ? `${frDate(x.date)} · départ de Paris ${x.dep}` : x.arr ? `${frDate(x.date)} · arrivée à Paris ${x.arr} (parti le ${x.left})` : `${frDate(x.date)} · heure non publiée`}</span></div><button data-vsoe="${x.i}">Préparer la fiche</button></div>`).join('') || '<p class="empty">Pas de VSOE à cette date.</p>'}
-    <p class="hint">Dates et heures de Paris relevées chez Belmond le 28/11/2026, sans mise à jour automatique. <a href="${VSOE_URL}" target="_blank" rel="noopener">Vérifier</a>. La gare parisienne et l’itinéraire ne sont pas indiqués : à compléter avec les infos du jour.</p>`;
+    <p class="hint">Dates et heures de Paris relevées chez Belmond le 28/11/2026, sans mise à jour automatique. <a href="${VSOE_URL}" target="_blank" rel="noopener">Vérifier</a>. La gare parisienne et l’itinéraire ne sont pas indiqués : à compléter avec les infos du jour.</p>
+    </details>`;
   el.onclick = async e => {
-    const t = e.target.closest('[data-m],[data-d],[data-del],[data-vsoe],article');
+    if (e.target.closest('summary')) { vsoeOpen = !$('#vsoe-box', el).open; return; }
+    const t = e.target.closest('[data-m],[data-d],[data-del],[data-watch],[data-vsoe],article');
     if (!t) return;
     if (t.dataset.vsoe) return prepareVsoe(VSOE[+t.dataset.vsoe]);
     if (t.dataset.m) { month = new Date(y, mo + +t.dataset.m, 1); picked = null; }
     else if (t.dataset.d) picked = picked === t.dataset.d ? null : t.dataset.d;
-    else if (t.dataset.del) {
+    else if (t.dataset.watch) {
+      const s = sheets.find(x => x.id === t.dataset.watch);
+      s.watch = !s.watch;
+      await save(s);
+      if (current?.id === s.id) current.watch = s.watch;
+    } else if (t.dataset.del) {
       if (!confirm('Supprimer ce convoi ? La leçon qu’il a donnée reste en mémoire.')) return;
       await remove(t.dataset.del);
       if (current?.id === t.dataset.del) current = null;
@@ -560,7 +580,7 @@ async function drawCalendar() {
 
 function prepareVsoe(x) {
   const points = [{ ...blankPoint(), dep: x.dep }, { ...blankPoint(), arr: x.arr }];
-  draft = { ...blank(), title: `VSOE ${x.from} → ${x.to}`, type: 'voyageurs', date: x.date, points };
+  draft = { ...blank(), title: `VSOE ${x.from} → ${x.to}`, titleManual: true, type: 'voyageurs', date: x.date, points };
   status('Ajoute la gare de Paris, les gares de passage et l’autre extrémité en France.');
   drawForm(); show('add');
 }
@@ -692,7 +712,7 @@ async function convoysAt(lat, lon, from, to) {
     const time = at(start + k * (b.eta - start));
     if (time < from - 36e5 || time > to + 36e5) continue;
     const early = at(a.early + k * (b.early - a.early)), late = at(a.late + k * (b.late - a.late));
-    out.push({ convoy: true, sheet: s.id, name: s.title, time, leave: late, early, late });
+    out.push({ convoy: true, sheet: s.id, name: titleOf(s), time, leave: late, early, late });
   }
   return out;
 }

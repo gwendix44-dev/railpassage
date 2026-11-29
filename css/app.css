@@ -82,3 +82,16 @@ tbody tr.gone td{opacity:.38}tbody tr.maybe td{opacity:.65}
   background: linear-gradient(#1b2a41, #1b2a41) center / 2px 100% no-repeat, linear-gradient(#1b2a41, #1b2a41) center / 100% 2px no-repeat; }
 #place-list article { display: flex; align-items: center; gap: 8px; }
 #place-list article div { flex: 1; display: flex; flex-direction: column; }
+.grid button.spotday { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 700; }
+.grid button.noted { background: #ffe08a; border-color: #b78a00; font-weight: 700; }
+.grid button.spotday i, .grid button.spotday u { color: #fff; }
+.grid button.spotday.on, .grid button.noted.on { box-shadow: 0 0 0 3px var(--ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: .8rem; }
+.legend span { padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.legend .spotday { background: var(--acc); color: #fff; }
+.legend .noted { background: #ffe08a; }
+article.spotday { border: 2px solid var(--acc); border-left-width: 8px; }
+article.old { opacity: .6; }
+button.watch, article button.watch { width: auto; padding: 6px 12px; margin-top: 8px; font-size: .85rem; }
+button.watch.on { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 700; }
+#vsoe-box summary { font-weight: 700; padding: 14px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 16px 0 8px; cursor: pointer; }

@@ -65,7 +65,7 @@ const TYPES = [
   ['cmr', /\bcmr\b|materiel radie/],
   ['militaire', /militaire|\bma\d{2,3}\b/],
   ['voyageurs', /\bic\b|intercites|\bx\s?\d{4}\b|\btgv\b|\bter\b|speciaux?\b/],
-  ['travaux', /travaux|desherbeur|bourreuse|ballast/],
+  ['travaux', /\binfra\b|travaux|desherbeur|bourreuse|ballast/],
   ['fret', /\bfret\b|\bme\d{2,3}\b|marchandises/],
 ];
 
