@@ -1,6 +1,7 @@
 import { parsePost, findLocos } from './parser.js';
 import * as E from './engine.js';
 import { autoTitle, titleOf } from './title.js';
+import * as S from './sightings.js';
 import { lessonOf, learned } from './learn.js';
 import { route, legAny, fastLeg, crossCheck } from './router.js';
 import { sncfFeed, lookup } from './sncf.js';
@@ -619,11 +620,58 @@ $('#spot-out').onclick = async e => {
   if (chip) { only = chip.dataset.kind; return drawBoard(); }
   const how = e.target.closest('[data-halt]');
   if (how) { halt = how.dataset.halt; return drawBoard(); }
+  const del = e.target.closest('[data-unsee]');
+  if (del) { sightings.splice(+del.dataset.unsee, 1); keepSightings(); return drawBoard(); }
+  if (e.target.closest('summary')) { sightOpen = !e.target.closest('details').open; return; }
   const card = e.target.closest('.train');
   if (!card) return;
+  if (e.target.closest('.seen')) return noteSighting(board.trains.find(t => t.id === card.dataset.id));
   if (card.dataset.sheet) { current = (await all()).find(s => s.id === card.dataset.sheet); filter = ''; show('sheet'); }
   else openTrain(board.trains.find(t => t.id === card.dataset.id));
 };
+
+// ---------- relevés sur place ----------
+const sightings = (() => { try { return JSON.parse(localStorage.getItem('sightings')) || []; } catch { return []; } })();
+let sightOpen = false;
+const keepSightings = () => { try { localStorage.setItem('sightings', JSON.stringify(sightings)); } catch { status('Impossible d’enregistrer le relevé sur ce téléphone.', true); } };
+const signed = n => (n > 0 ? '+' : '') + n;
+
+function sightNote(t) {
+  if (t.seen) return `<p class="sight">Vu à <b>${esc(t.seen.seen)}</b> (${t.seen.gap ? signed(t.seen.gap) + ' min' : 'comme prévu'})</p>`;
+  if (!t.fix) return '';
+  if (!t.fix.min) return `<p class="sight">Calcul confirmé par ${t.fix.count} relevé(s) ici</p>`;
+  return `<p class="sight">Corrigé de ${signed(t.fix.min)} min d’après ${t.fix.count} relevé(s) ici · calcul initial ${hhmm(t.raw)}${t.fix.min > 0 ? ' : sois prêt dès cette heure-là' : ''}</p>`;
+}
+
+function sightList() {
+  const near = S.here(sightings, board.lat, board.lon);
+  if (!near.length) return '';
+  return `<details class="sights" ${sightOpen ? 'open' : ''}><summary>Mes relevés ici (${near.length})</summary>${[...near].reverse().map(s => `<article><div><b>${esc(s.name)}</b><span>${frDate(s.day)} · annoncé ${esc(s.shown)} · vu ${esc(s.seen)} (${signed(s.gap)} min)${s.stop ? ' · avec arrêt' : Math.abs(s.gap) > S.MAX_GAP ? ' · retard du train, non reporté' : ''}</span></div><button data-unsee="${sightings.indexOf(s)}" aria-label="Supprimer">✕</button></article>`).join('')}</details>`;
+}
+
+function noteSighting(t) {
+  const dlg = $('#row'), old = S.own(sightings, t), spot = board;
+  const shown = hhmm(t.time);
+  dlg.innerHTML = `<h2>${esc(t.name)}</h2>
+    <p>${t.stop ? 'Heure annoncée' : 'Passage calculé'} : <b>${shown}</b></p>
+    <label>Heure réelle de passage<input type="time" id="seen-at" value="${old?.seen || hhmm(Date.now())}"></label>
+    <button id="seen-ok" class="primary">Enregistrer</button><button id="seen-no">Annuler</button>`;
+  $('#seen-no', dlg).onclick = () => dlg.close();
+  $('#seen-ok', dlg).onclick = () => {
+    const seen = $('#seen-at', dlg).value;
+    if (!seen) return;
+    const mins = x => +x.slice(0, 2) * 60 + +x.slice(3, 5);
+    const gap = ((mins(seen) - mins(shown) + 2160) % 1440) - 720;
+    if (Math.abs(gap) > 60 && !confirm(`Écart de ${signed(gap)} min : l’heure est-elle bien juste ?`)) return;
+    if (old) sightings.splice(sightings.indexOf(old), 1);
+    sightings.push({ train: t.id, day: S.day(t.time), name: t.name, mode: t.mode, stop: !!t.stop, from: t.from, to: t.to, bearing: t.bearing ?? null,
+      lat: spot.lat, lon: spot.lon, shown, seen, gap });
+    keepSightings();
+    dlg.close();
+    drawBoard();
+  };
+  dlg.showModal();
+}
 
 // ---------- détail d'un train ----------
 const routers = { fast: fastLeg, plain: legAny };
@@ -818,7 +866,13 @@ function secondOpinion(t) {
 async function drawBoard() {
   const out = $('#spot-out');
   if (!board) { out.innerHTML = ''; return; }
-  const list = [...board.trains, ...await convoysAt(board.lat, board.lon, board.from, board.from + board.hours * 36e5)].sort((a, b) => a.time - b.time);
+  // passages calculés : décalés d'après les relevés faits ici
+  const adjusted = board.trains.map(t => {
+    const seen = S.own(sightings, t), fix = seen ? null : S.correction(sightings, t, board.lat, board.lon);
+    const shift = (fix?.min || 0) * 60000;
+    return { ...t, seen, fix, raw: t.time, time: t.time + shift, leave: t.leave + shift };
+  });
+  const list = [...adjusted, ...await convoysAt(board.lat, board.lon, board.from, board.from + board.hours * 36e5)].sort((a, b) => a.time - b.time);
   const now = Date.now();
   const sun = E.sunPosition(new Date(Math.max(now, board.from)), board.lat, board.lon);
   const kind = t => t.convoy ? 'Spéciaux' : t.mode;
@@ -849,8 +903,8 @@ async function drawBoard() {
       const rough = t.rough ? '<span class="late">heure très approximative : prévois large</span>' : '';
       return `<div data-id="${esc(t.id || '')}" data-sheet="${esc(t.sheet || '')}" class="train ${t === next ? 'next' : ''} ${t.leave < now - 60000 ? 'gone' : ''} ${t.convoy ? 'convoy' : ''}">
         <div class="h"><b>${when}</b><small>${soon}</small></div>
-        <div><b>${esc(t.name)}</b>${t.convoy ? '' : `<p class="route">${routeLines(t)}</p>`}<span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div><button class="more">Fiche complète : toutes les gares et bifs ›</button></div>`;
-    }).join('') || `<p class="empty">${list.length ? only === 'OUIGO' && !typed.length ? 'Aucun OUIGO (classique ou grande vitesse) sur ce créneau. Élargis les heures.' : 'Aucun train avec ces filtres sur la période.' : 'Aucun train voyageurs publié sur cette période.'}</p>`);
+        <div><b>${esc(t.name)}</b>${t.convoy ? '' : `<p class="route">${routeLines(t)}</p>`}<span>${info}</span><span>${tag}</span>${t.convoy ? '' : secondOpinion(t)}${rough}</div>${t.convoy ? '' : `${sightNote(t)}<button class="seen">${t.seen ? 'Modifier mon relevé' : '👁 Je l’ai vu passer'}</button>`}<button class="more">Fiche complète : toutes les gares et bifs ›</button></div>`;
+    }).join('') || `<p class="empty">${list.length ? only === 'OUIGO' && !typed.length ? 'Aucun OUIGO (classique ou grande vitesse) sur ce créneau. Élargis les heures.' : 'Aucun train avec ces filtres sur la période.' : 'Aucun train voyageurs publié sur cette période.'}</p>`) + sightList();
 }
 
 $('#spot-go').onclick = async () => {

@@ -95,3 +95,6 @@ article.old { opacity: .6; }
 button.watch, article button.watch { width: auto; padding: 6px 12px; margin-top: 8px; font-size: .85rem; }
 button.watch.on { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 700; }
 #vsoe-box summary { font-weight: 700; padding: 14px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 16px 0 8px; cursor: pointer; }
+.train .seen { grid-column: 1 / -1; margin: 0; padding: 10px; font-weight: 700; }
+.train .sight { grid-column: 1 / -1; margin: 0; padding: 6px 8px; background: var(--hl); border-radius: 8px; font-size: .85rem; }
+.sights summary { font-weight: 700; padding: 14px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 8px; cursor: pointer; }
