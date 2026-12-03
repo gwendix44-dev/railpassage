@@ -496,7 +496,7 @@ function timeAt(lat, lon) {
 }
 
 // ---------- carte ----------
-let map, layer, focusAt = null;
+let map, layer, focusAt = null, mapTrain = null; // mapTrain : train commercial à montrer, une seule fois
 function drawMap() {
   if (!map) {
     map = L.map('map').setView([46.8, 2.4], 6);
@@ -505,8 +505,19 @@ function drawMap() {
     map.on('click', e => current && timeAt(e.latlng.lat, e.latlng.lng));
   }
   layer.clearLayers();
+  const tr = mapTrain; mapTrain = null;
   setTimeout(() => {
     map.invalidateSize();
+    if (tr) {
+      const line = L.polyline(tr.line, { color: '#1565c0', weight: 4 }).addTo(layer);
+      for (const r of tr.rows) {
+        const key = r.call, when = r.call ? hhmm(r.dep ?? r.arr) : '≈ ' + hhmm(r.pass);
+        L.circleMarker([r.lat, r.lon], { radius: key ? 6 : 3, color: '#1b2a41', fillColor: key ? '#ffd23f' : '#fff', fillOpacity: 1, weight: 2 }).bindTooltip(`${esc(r.name)} · ${when}`).addTo(layer);
+      }
+      L.circleMarker(tr.spot, { radius: 9, color: '#c8102e', weight: 3, fillOpacity: 0.2 }).bindTooltip('Mon spot').addTo(layer);
+      status(`${tr.name} : touche un point pour voir l’heure.`);
+      return map.fitBounds(line.getBounds(), { padding: [20, 20] });
+    }
     if (!current) return;
     const line = L.polyline(current.line, { color: '#c8102e', weight: 4 }).addTo(layer);
     for (const r of rowsOf(current)) {
@@ -692,6 +703,7 @@ async function openTrain(t) {
       <h1>${esc(t.name)}</h1>
       <p>${esc(j.stops[0].name)} → ${esc(j.stops.at(-1).name)}<br><span class="hint">${esc(j.agency || '')} · ${j.cancelled ? '<b class="late">supprimé</b>' : j.realTime ? 'temps réel' : 'horaire prévu'}</span></p>
       <p class="hint progress">${note}</p>
+      <button id="onmap">🗺 Voir le train sur la carte</button>
       ${partial ? '<button id="retry">Réessayer pour compléter la fiche</button>' : ''}
       ${viewChips('Arrêts seulement')}
       ${searchBar(query)}
@@ -703,6 +715,7 @@ async function openTrain(t) {
       }).join('')}</tbody></table>
       <p class="hint">≈ : passage sans arrêt, calculé par l’appli (non officiel). Gares dépassées en transparence, d’après les heures ci-dessus.</p>`;
     $('#back', el).onclick = back;
+    $('#onmap', el).onclick = () => { mapTrain = { name: t.name, line: j.line, rows, spot: at }; show('map'); };
     $('#retry', el)?.addEventListener('click', () => openTrain(t));
     const find = $('#find', el);
     find.oninput = () => { query = find.value; applySearch(el, query, onlyStops); };

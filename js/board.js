@@ -60,21 +60,31 @@ export function divergences(published, line) {
  * on ne s'écarte du publié que si l'autre chemin fait gagner au moins 4 min (ou 4 %).
  * Renvoie { route, verdict: 'same' | 'changed' | 'either' }.
  */
-const LILLE_EUROPE = [50.63922, 3.0758];
-/** Paris ↔ Belgique / Pays-Bas : le tracé publié passe par la ligne classique, le train par la LGV et Lille Europe. */
-const throughLille = (a, b) => { const paris = p => p[0] < 49.3 && p[1] < 3.2, north = p => p[0] > 49.8 && p[1] > 3.5; return (paris(a) && north(b)) || (paris(b) && north(a)); };
+const LILLE_EUROPE = [50.63922, 3.0758], FRETHUN = [50.90259, 1.81129], HAUTE_PICARDIE = [49.8587, 2.8279];
+/**
+ * Points obligatoires des Eurostar : seules les LGV leur sont ouvertes (tunnel sous la Manche, LGV Nord, ligne vers Bruxelles).
+ * Le tracé publié et le chemin le plus court passent parfois par des lignes classiques (Amiens, Mons).
+ */
+export function eurostarVia(a, b) {
+  const uk = p => p[1] < 1.0, paris = p => p[0] < 49.3 && p[1] < 3.2, north = p => p[0] > 49.8 && p[1] > 3.5;
+  const [x, y] = uk(a) ? [a, b] : uk(b) ? [b, a] : [null, null];
+  let via = [];
+  if (x) via = paris(y) ? [FRETHUN, HAUTE_PICARDIE] : north(y) ? [FRETHUN, LILLE_EUROPE] : [FRETHUN];
+  else if ((paris(a) && north(b)) || (paris(b) && north(a))) via = [LILLE_EUROPE];
+  else return [];
+  return uk(a) ? via : [...via].reverse();
+}
 
 export async function choose(published, a, b, router, trust = false) {
-  if (trust && throughLille(a, b)) {
-    try { return { route: await router(a, b, [LILLE_EUROPE]), verdict: 'same' }; } catch { /* repli sur le calcul libre */ }
+  if (trust) {
+    const via = eurostarVia(a, b);
+    if (via.length) { try { return { route: await router(a, b, via), verdict: 'same' }; } catch { /* repli sur le calcul libre */ } }
   }
   const best = await router(a, b);
   const via = divergences(published, best.line);
   if (!via.length) return { route: best, verdict: 'same' };
   let other = null;
   try { other = await router(a, b, via); } catch { /* tracé publié impossible à recalculer */ }
-  // Eurostar : tracé publié fiable (peu d'itinéraires possibles), le plus court calculé peut passer ailleurs (Paris–Bruxelles par Mons, sans Lille)
-  if (trust && other && !divergences(published, other.line).length) return { route: other, verdict: 'same' };
   if (other && other.time - best.time < Math.max(240000, 0.04 * other.time) && !divergences(published, other.line).length) return { route: other, verdict: 'either' };
   return { route: best, verdict: 'changed' };
 }

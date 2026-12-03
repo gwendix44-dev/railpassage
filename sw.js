@@ -1,5 +1,5 @@
 // L'appli et les fiches enregistrées restent consultables hors connexion.
-const V = 'railpassage-v34';
+const V = 'railpassage-v36';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/parser.js', 'js/engine.js', 'js/learn.js', 'js/title.js', 'js/sightings.js', 'js/mine.js', 'js/router.js', 'js/places.js', 'js/board.js', 'js/vsoe.js', 'js/sncf.js',
   'data/stations.json', 'data/lgv.json', 'data/lieux.json', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
