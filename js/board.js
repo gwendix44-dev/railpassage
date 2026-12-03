@@ -304,7 +304,7 @@ export function dedupe(list) {
   const score = t => (t.realTime ? 2 : 0) + (number(t) ? 1 : 0);
   const out = [];
   for (const t of list) {
-    const i = out.findIndex(o => o.source !== t.source && o.stop === t.stop && family(o) === family(t) &&
+    const i = out.findIndex(o => (o.source !== t.source || (number(o) !== number(t) && same(number(o), number(t)))) && o.stop === t.stop && family(o) === family(t) &&
       Math.abs(o.time - t.time) <= (number(o) && same(number(o), number(t)) ? 5 : 2) * 60000 &&
       !(number(o) && number(t) && !same(number(o), number(t))) && turn(o.bearing ?? 0, t.bearing ?? 0) < 60);
     if (i < 0) out.push(t);
