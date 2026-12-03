@@ -24,6 +24,8 @@ export function decode(str, precision = 5) {
 export const coarse = line => line.length > 1 && cumulate(line).at(-1) / (line.length - 1) > 1000;
 
 /** Trains qui empruntent les LGV (les OUIGO Classique restent sur lignes classiques). */
+/** Eurostar (y compris Paris–Bruxelles–Amsterdam) : le tracé publié est retenu. */
+export const isEurostar = (name = '') => /^(Eurostar|EST )/.test(name);
 export const isFast = (mode, name = '') => !/classique|OUIGO_TC/i.test(name) && (mode === 'HIGHSPEED_RAIL' || /^(TGV|OUIGO(?!_)|ICE|Eurostar|EST |FR |Frecciarossa)/.test(name));
 
 /** Un itinéraire calculé n'est retenu que s'il est tenable dans l'horaire publié et sans détour absurde. */
@@ -58,12 +60,21 @@ export function divergences(published, line) {
  * on ne s'écarte du publié que si l'autre chemin fait gagner au moins 4 min (ou 4 %).
  * Renvoie { route, verdict: 'same' | 'changed' | 'either' }.
  */
-export async function choose(published, a, b, router) {
+const LILLE_EUROPE = [50.63922, 3.0758];
+/** Paris ↔ Belgique / Pays-Bas : le tracé publié passe par la ligne classique, le train par la LGV et Lille Europe. */
+const throughLille = (a, b) => { const paris = p => p[0] < 49.3 && p[1] < 3.2, north = p => p[0] > 49.8 && p[1] > 3.5; return (paris(a) && north(b)) || (paris(b) && north(a)); };
+
+export async function choose(published, a, b, router, trust = false) {
+  if (trust && throughLille(a, b)) {
+    try { return { route: await router(a, b, [LILLE_EUROPE]), verdict: 'same' }; } catch { /* repli sur le calcul libre */ }
+  }
   const best = await router(a, b);
   const via = divergences(published, best.line);
   if (!via.length) return { route: best, verdict: 'same' };
   let other = null;
   try { other = await router(a, b, via); } catch { /* tracé publié impossible à recalculer */ }
+  // Eurostar : tracé publié fiable (peu d'itinéraires possibles), le plus court calculé peut passer ailleurs (Paris–Bruxelles par Mons, sans Lille)
+  if (trust && other && !divergences(published, other.line).length) return { route: other, verdict: 'same' };
   if (other && other.time - best.time < Math.max(240000, 0.04 * other.time) && !divergences(published, other.line).length) return { route: other, verdict: 'either' };
   return { route: best, verdict: 'changed' };
 }
@@ -86,7 +97,7 @@ export async function rebuild(j, routers, name = '') {
     const published = to > from ? [a, ...j.line.slice(from + 1, to + 1), b] : [a, b];
     let part = null, v = null, verdict = 'same';
     try {
-      const got = quick ? await choose(published, a, b, routers.fast) : { route: await routers.plain(a, b), verdict };
+      const got = quick ? await choose(published, a, b, routers.fast, isEurostar(name)) : { route: await routers.plain(a, b), verdict };
       if (plausible(got.route, a, b, quick ? seconds : 0)) { part = got.route.line; v = got.route.speeds || null; verdict = got.verdict; }
     } catch { /* on garde le tracé publié */ }
     if (!part) { part = published; if (coarse(published)) gaps.push(`${s.name} → ${t.name}`); else if (quick) unchecked.push(`${s.name} → ${t.name}`); }
@@ -109,22 +120,23 @@ export async function refine(segments, lat, lon, routers, onStep) {
   const pairs = new Map();
   for (const s of segments) {
     if (!RAIL[s.mode] || !s.polyline) continue;
-    const quick = isFast(s.mode, s.trips?.[0]?.displayName || s.trips?.[0]?.routeShortName || '');
+    const nm = s.trips?.[0]?.displayName || s.trips?.[0]?.routeShortName || '';
+    const quick = isFast(s.mode, nm), trust = isEurostar(nm);
     const line = decode(s.polyline);
     if (!quick && line.length !== 2) continue;
     const a = [s.from.lat, s.from.lon], b = [s.to.lat, s.to.lon], total = dist(a, b);
     if (total < 2000 || dist(a, [lat, lon]) < STOP_AT || dist(b, [lat, lon]) < STOP_AT) continue;
     const hit = project(line, cumulate(line), [lat, lon]);
     if (hit.off > (quick ? 30000 : Math.min(15000, 1000 + total * 0.3))) continue;
-    const key = quick + '|' + a + '|' + b;
-    if (!pairs.has(key)) pairs.set(key, { a, b, quick, line, list: [], seconds: (Date.parse(s.arrival) - Date.parse(s.departure)) / 1000 });
+    const key = quick + '|' + trust + '|' + a + '|' + b;
+    if (!pairs.has(key)) pairs.set(key, { a, b, quick, trust, line, list: [], seconds: (Date.parse(s.arrival) - Date.parse(s.departure)) / 1000 });
     pairs.get(key).list.push(s);
   }
   let failed = 0, n = 0;
   for (const p of pairs.values()) {
     onStep?.(++n, pairs.size);
     try {
-      const r = p.quick ? (await choose(p.line, p.a, p.b, routers.fast)).route : await routers.plain(p.a, p.b);
+      const r = p.quick ? (await choose(p.line, p.a, p.b, routers.fast, p.trust)).route : await routers.plain(p.a, p.b);
       if (!plausible(r, p.a, p.b, p.quick ? p.seconds : 0)) throw new Error('itinéraire invraisemblable');
       for (const s of p.list) { s.line = r.line; s.speeds = r.speeds || null; }
     } catch { failed++; }
@@ -270,7 +282,7 @@ export function passages(segments, lat, lon) {
       const mode = isFast(s.mode, s.trips[0].displayName || s.trips[0].routeShortName || '') ? 'HIGHSPEED_RAIL' : s.mode;
       const warp = warper(line, cum, mode, s.speeds);
       const at = between(warp(hit.km), warp(total), (arr - dep) / 60000, mode);
-      Object.assign(t, { stop: false, rough: arr - dep > 40 * 60000, pass: dep + at * 60000, delay: Math.round((dep - sDep) / 60000), from: s.from.name, to: s.to.name, bearing });
+      Object.assign(t, { stop: false, rough: arr - dep > 40 * 60000 && !isEurostar(l.name), pass: dep + at * 60000, delay: Math.round((dep - sDep) / 60000), from: s.from.name, to: s.to.name, bearing });
     }
     trips.set(id, t);
   }
@@ -286,13 +298,15 @@ export function passages(segments, lat, lon) {
 export function dedupe(list) {
   const family = t => (t.name.match(/^(TER|IC|ICE|ICN|TGV|OUIGO|Eurostar|Frecciarossa)\b/) || [t.name])[0];
   const number = t => (t.name.match(/\d{3,}/) || [''])[0];
+  // un même train Paris–Bruxelles porte deux numéros (93xx et 94xx)
+  const same = (x, y) => x === y || (/^9[34]\d\d$/.test(x) && /^9[34]\d\d$/.test(y) && x.slice(2) === y.slice(2));
   const turn = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
   const score = t => (t.realTime ? 2 : 0) + (number(t) ? 1 : 0);
   const out = [];
   for (const t of list) {
     const i = out.findIndex(o => o.source !== t.source && o.stop === t.stop && family(o) === family(t) &&
-      Math.abs(o.time - t.time) <= (number(o) && number(o) === number(t) ? 5 : 2) * 60000 &&
-      !(number(o) && number(t) && number(o) !== number(t)) && turn(o.bearing ?? 0, t.bearing ?? 0) < 60);
+      Math.abs(o.time - t.time) <= (number(o) && same(number(o), number(t)) ? 5 : 2) * 60000 &&
+      !(number(o) && number(t) && !same(number(o), number(t))) && turn(o.bearing ?? 0, t.bearing ?? 0) < 60);
     if (i < 0) out.push(t);
     else if (score(t) > score(out[i])) out[i] = t;
   }
